@@ -1,0 +1,41 @@
+# Keepstone: plan
+
+A small real-time strategy game for the browser. You start with four villagers and a camp fire,
+gather food, wood, stone and gold, and raise a castle in four stages while raiders come at night.
+
+## What should make it fun
+
+1. **The castle is the score.** You always see how far you have come: camp, timber hall, stone keep, castle.
+2. **Every day asks a question.** Spend on growth, or on being alive tomorrow? Days are for building, nights are for finding out.
+3. **Little busywork.** Villagers carry on by themselves: they find the next tree, and builders move into the farm they built.
+4. **Works with one thumb.** Every action is possible by touch; mouse and keyboard are faster, never required.
+5. **A game fits in a break.** 15 to 25 minutes, saved automatically.
+
+## The loop
+
+gather → build houses and farms → more villagers → raise the castle → bigger raids → defend → gather
+
+Finishing the castle triggers a siege from all four sides. Survive it and you win. Lose the castle and you lose.
+
+## Roadmap
+
+Each milestone ends in a playable build. A milestone is finished when its "done when" is true.
+
+| # | Milestone | Adds | Done when |
+|---|---|---|---|
+| 0.1 | First playable | Gathering, 6 buildings, 4 castle stages, raids, final siege, touch controls, autosave | A full game can be won and lost |
+| 0.2 | Game feel | Sound, unit death and building collapse effects, bell that calls villagers inside, rally points, control groups | Raids read clearly with your eyes half on the economy |
+| 0.3 | Choices | Difficulty levels, upgrades at the castle (tools, masonry, fletching), a market to trade surplus | Two different build orders both win |
+| 0.4 | A living map | Fog of war, rivers with fords, ruins and neutral camps to explore, map seeds to share | Two maps play differently |
+| 0.5 | Better enemies | Archers, rams, raiders that look for weak walls, a boss at the final siege | Towers alone no longer win |
+| 0.6 | Reasons to return | Challenges, best times, an endless mode, cosmetic castle styles | A second game starts within a minute of the first |
+| Later | Multiplayer | Two players, sharing the same rules code | Only if single player holds up |
+
+After each milestone: play it, write down the three most boring or confusing moments, and fix those before starting the next.
+
+## How it is built
+
+- Plain JavaScript modules and one canvas. No build step, no dependencies.
+- `src/sim.js` is the whole rulebook and never touches the page, so it runs in Node.
+- `src/draw.js` paints a state. `src/main.js` handles input, panels and saving.
+- `test/play.mjs` has a scripted player finish whole games, so a balance change that breaks the game is caught.
