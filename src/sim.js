@@ -67,9 +67,9 @@ const gap = (u, r) => Math.hypot(Math.max(r.x - u.x, 0, u.x - r.x - r.s), Math.m
 const rect = b => ({ x: b.x, y: b.y, s: size(b) });
 
 export class Game {
-  constructor(seed, saved, lvl = 1) {
+  constructor(seed, saved, lvl = 1, mode = {}) { // mode: { endless, rules, chal, daily }
     this.events = [];
-    if (saved) this.s = saved; else this.fresh(seed ?? 1, lvl);
+    if (saved) this.s = saved; else this.fresh(seed ?? 1, lvl, mode);
     this.s.tech ??= { tools: 0, masonry: 0, arrows: 0, steel: 0 }; this.s.study ??= null; this.s.price ??= { ...PRICE }; // saves from before 0.3
     this.s.ford ??= {}; this.s.sites ??= []; this.s.quelled ??= 0; // and before 0.4, which also had no fog
     this.vis = new Uint8Array(W * H); this.index(); this.look();
@@ -80,9 +80,9 @@ export class Game {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   }
   get level() { return LEVELS[this.s.lvl] || { name: 'Normal', size: 1, hp: 1 }; }
-  fresh(seed, lvl) {
+  fresh(seed, lvl, mode) {
     const s = this.s = { v: 1, lvl, seed, rng: seed * 7919 | 0, t: 0, nid: 1, stage: 0, up: null, over: null, siege: null, raids: 0, side: 0,
-      ford: {}, sites: [], quelled: 0, fog: Array(W * H).fill(0), res: { food: 120, wood: 120, stone: 30, gold: 0 }, nodes: {}, water: {}, units: [], blds: [], killed: 0, gathered: 0 };
+      ford: {}, sites: [], quelled: 0, fog: Array(W * H).fill(0), res: { food: 120, wood: 120, stone: 30, gold: 0 }, nodes: {}, water: {}, units: [], blds: [], killed: 0, gathered: 0, held: 0, endless: !!mode.endless, rules: mode.rules || {}, chal: mode.chal || null, daily: mode.daily || null };
     for (const k of ['food', 'wood', 'stone']) s.res[k] += LEVELS[lvl].gift;
     s.side = Math.floor(this.rnd() * 4);
     const land = LANDS[s.land = Math.floor(this.rnd() * LANDS.length)];
@@ -111,7 +111,9 @@ export class Game {
     }
     s.blds.push({ id: s.nid++, k: 'castle', x: c - 2, y: c - 2, hp: 700, max: 700, done: 1, cd: 0, q: [], qt: 0 });
     for (let i = 0; i < 4; i++) this.addUnit('villager', c - 1.5 + i, c + 2.6);
+    for (let i = 0; i < (s.rules.guard || 0); i++) this.addUnit('spearman', c - 1 + i, c + 4);
     this.settle(a0);
+    if (s.rules.noGold) for (const k in s.nodes) if (s.nodes[k].k === 'ore') delete s.nodes[k];
     this.index();
     // Raiders must be able to walk in from every side, whatever the land did
     for (let side = 0; side < 4; side++) for (const off of [12, 26, 40]) {
@@ -176,11 +178,13 @@ export class Game {
   get people() { return this.s.units.filter(u => !UNIT[u.k].foe); }
   get foes() { return this.s.units.filter(u => UNIT[u.k].foe && !u.home); } // camp guards stay home and do not count as a raid
   get threat() { return this.level.size * (1 - .15 * this.s.quelled); }
-  get room() { return ROOM[this.s.stage] + 5 * this.s.blds.filter(b => b.k === 'house' && b.done >= 1).length; }
+  get room() { return Math.min(this.s.rules?.cap || 999, ROOM[this.s.stage] + 5 * this.s.blds.filter(b => b.k === 'house' && b.done >= 1).length); }
+  get firstRaid() { return this.s.rules?.early ? 1 : 2; } // the day of the first raid
+  banned(k) { return !!this.s.rules?.ban?.includes(k); }
   get queued() { return this.s.blds.reduce((n, b) => n + (b.q?.length || 0), 0); }
   get idle() { return this.s.units.filter(u => u.k === 'villager' && u.do === 'idle'); }
   inside(b) { return this.s.units.filter(u => u.in === b.id).length; }
-  get nextRaid() { const t = this.s.t; let n = Math.floor(t / DAY); if (t % DAY >= DUSK) n++; return Math.max(1, n) * DAY + DUSK - t; }
+  get nextRaid() { const t = this.s.t; let n = Math.floor(t / DAY); if (t % DAY >= DUSK) n++; return Math.max(this.firstRaid - 1, n) * DAY + DUSK - t; }
   say(type, data) { this.events.push({ type, ...data }); if (this.events.length > 300) this.events.shift(); }
   can(cost) { return Object.entries(cost).every(([k, n]) => this.s.res[k] >= n); }
   pay(cost, f = 1) { for (const k in cost) this.s.res[k] -= Math.round(cost[k] * f); }
@@ -345,7 +349,7 @@ export class Game {
     return !this.s.units.some(u => UNIT[u.k].foe && u.x > x - .5 && u.y > y - .5 && u.x < x + n + .5 && u.y < y + n + .5);
   }
   place(k, x, y, us) {
-    const d = BUILD[k]; if (!this.can(d.cost) || !this.fits(k, x, y)) return null;
+    const d = BUILD[k]; if (this.banned(k) || !this.can(d.cost) || !this.fits(k, x, y)) return null;
     this.pay(d.cost);
     const b = { id: this.s.nid++, k, x, y, hp: this.maxHp(k) * .1, max: this.maxHp(k), done: 0, cd: 0 }; if (k === 'barracks') { b.q = []; b.qt = 0; }
     this.s.blds.push(b); this.index();
@@ -378,17 +382,18 @@ export class Game {
   step(dt) {
     const s = this.s; if (s.over) return;
     const before = this.night, clock0 = this.clock; s.t += dt;
-    if (!before && this.night) { this.say('dusk'); if (this.day >= 2 && !s.siege) this.raid(); }
+    if (!before && this.night) { this.say('dusk'); if (this.day >= this.firstRaid && !s.siege) this.raid(); }
     if (clock0 > this.clock) this.say('dawn');
     if (s.up) {
       s.up.p += dt / STAGES[s.stage + 1].time;
       if (s.up.p >= 1) {
         s.up = null; s.stage++; const c = this.castle, m = this.maxHp('castle'); c.hp += m - c.max; c.max = m;
-        this.say('stage', { stage: s.stage }); if (s.stage === 3) s.siege = { in: 25 };
+        this.say('stage', { stage: s.stage }); if (s.stage === 3 && !s.endless) s.siege = { in: 25 };
       }
     }
     if (s.study && (s.study.p += dt / (s.tech[s.study.k] ? 35 : 22)) >= 1) this.learned(s.study.k);
     for (const k in PRICE) s.price[k] += (PRICE[k] - s.price[k]) * Math.min(1, dt / 45);
+    if (s.raiding && !this.foes.length) { s.raiding = false; s.held = (s.held || 0) + 1; this.say('held', { n: s.held }); }
     if (s.siege) {
       if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { this.siege(); } }
       else if (!this.foes.length) { s.over = 'won'; this.say('won'); }
@@ -404,13 +409,14 @@ export class Game {
   }
   raid() {
     const s = this.s; s.raids++; const n = s.raids, side = s.side, plan = this.plan(n);
-    this.spawn(side, plan); this.say('raid', { side, plan });
+    this.spawn(side, plan); s.raiding = true; this.say('raid', { side, plan });
     s.side = Math.floor(this.rnd() * 4);
   }
   plan(n = this.s.raids + 1) { // who comes with raid number n. Bowmen join from the second, rams from the third
-    const t = this.threat, all = Math.max(1, Math.round((1 + n * 1.9) * t)), bow = n < 2 ? 0 : Math.max(1, Math.floor(all * .28));
-    return { raider: all - bow, bowman: bow, brute: Math.floor(n / 2 * t), ram: n < 3 ? 0 : Math.max(1, Math.round((n - 1) * .45 * t)) };
+    const t = this.threat * (this.s.endless ? 1 + Math.max(0, n - 7) * .07 : 1), all = Math.max(1, Math.round((1 + n * 1.9) * t)), bow = n < 2 ? 0 : Math.max(1, Math.floor(all * .28));
+    return { raider: all - bow, bowman: bow, brute: Math.floor(n / 2 * t), ram: n < 3 ? 0 : Math.max(1, Math.round((n - 1) * .45 * t)), warlord: this.s.endless && n % 5 === 0 ? 1 : 0 };
   }
+  goOn() { const s = this.s; s.over = null; s.siege = null; s.endless = true; s.raiding = false; } // after a win, for as long as the castle stands
   siege() {
     const s = this.s, t = this.threat, all = Math.round((2.6 + s.raids * .5) * t), bow = Math.max(1, Math.floor(all * .3));
     for (let i = 0; i < 4; i++) this.spawn(i, { raider: all - bow, bowman: bow, brute: Math.round((.6 + s.raids / 5) * t), ram: i % 2 === s.side % 2 ? Math.max(1, Math.round(t)) : 0, warlord: i === s.side ? 1 : 0 });

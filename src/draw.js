@@ -27,10 +27,25 @@ function putPart(g, name, x, y, f, s) {
   const e = ATLAS.buildings[name], foot = (s - e[5]) * e[6], show = Math.min(e[3], e[3] - foot + foot * f), k = T / e[6]; if (show < 1) return;
   g.drawImage(pic.buildings, e[0], e[1] + e[3] - show, e[2], show, (x + e[4]) * T, (y + e[5]) * T + (e[3] - show) * k, e[2] * k, show * k);
 }
+// Castle styles: repaints the blue roofs, red cloth and, for some, the stone of everything the crown builds
+let rawBuildings = null, flagColor = null;
+export function setStyle(st) {
+  rawBuildings ??= pic.buildings; flagColor = st.flag; if (!st.roof && !st.stone) { pic.buildings = rawBuildings; return; }
+  const c = canvas(rawBuildings.width, rawBuildings.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(rawBuildings, 0, 0); const fl = [1, 3, 5].map(i => parseInt(st.flag.slice(i, i + 2), 16));
+  for (const n in ATLAS.buildings) {
+    if (!/^(castle|tower|barracks|store|wall)/.test(n)) continue; const [x, y, w, h] = ATLAS.buildings[n], im = g.getImageData(x, y, w, h), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue; const r = d[i], q = d[i + 1], b = d[i + 2], l = r * .3 + q * .59 + b * .11, blue = clamp((b - Math.max(r * 1.18, q * 1.04)) / 22, 0, 1), red = n === 'store' ? 0 : clamp((r - Math.max(q, b) * 1.95) / 24, 0, 1), hi = Math.max(r, q, b), grey = st.stone ? clamp((.36 - (hi - Math.min(r, q, b)) / (hi || 1)) * 9, 0, 1) * (1 - blue) : 0;
+      for (let k = 0; k < 3; k++) { let v = d[i + k]; if (grey) v *= mix(1, st.stone[k], grey); if (blue && st.roof) v = mix(v, st.roof[k] * l / 98, blue); if (red) v = mix(v, fl[k] * l / 74, red * .92); d[i + k] = v; }
+    }
+    g.putImageData(im, x, y);
+  }
+  pic.buildings = c;
+}
 const picture = (b, stage) => b.k === 'castle' ? 'castle' + stage : b.k === 'house' ? 'house' + (b.id || 0) % 2 : b.k;
 // Fits a building into a small canvas, for the build menu
-export function icon(cv, k) {
-  const g = cv.getContext('2d'), n = k === 'wall' ? 'wall3' : picture({ k }, 0), e = ATLAS.buildings[n], s = Math.min((cv.width - 6) / e[2], (cv.height - 6) / e[3], 1.1); g.imageSmoothingQuality = 'high'; g.clearRect(0, 0, cv.width, cv.height);
+export function icon(cv, k, stage = 0) {
+  const g = cv.getContext('2d'), n = k === 'wall' ? 'wall3' : picture({ k }, stage), e = ATLAS.buildings[n], s = Math.min((cv.width - 6) / e[2], (cv.height - 6) / e[3], 1.1); g.imageSmoothingQuality = 'high'; g.clearRect(0, 0, cv.width, cv.height);
   g.drawImage(pic.buildings, e[0], e[1], e[2], e[3], (cv.width - e[2] * s) / 2, cv.height - 3 - e[3] * s, e[2] * s, e[3] * s);
 }
 
@@ -181,7 +196,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     if (o.done < 1) { put(g, 'buildings', 'scaffold' + n, o.x, o.y); putPart(g, name, o.x, o.y, Math.max(.02, o.done), n); tall.push(() => bar(g, px + n * T / 2, py + 4, n * T * .7, o.done, C.gold)); return; }
     const hurt = t - (ui.hurt[o.id] ?? -9), jx = hurt < .2 ? Math.sin(t * 70) * .05 : 0; put(g, 'buildings', name, o.x + jx, o.y);
     if (o.k === 'castle' && s.up) { put(g, 'buildings', 'scaffold4', o.x, o.y, .92); for (let i = 0; i < 3; i++) { const f = (t * .7 + i / 3) % 1; puff(g, '#d8c8a4', px + (.6 + i * 1.4) * T, py - f * 26, 6 + f * 12, .5 * (1 - f)); } }
-    for (const f of FLAGS[name] || []) flag(g, o.x + f[0], o.y + f[1], t, f[2], f[4], f[3]);
+    for (const f of FLAGS[name] || []) flag(g, o.x + f[0], o.y + f[1], t, f[2], f[4] || flagColor || C.flag, f[3]);
     if (name === 'castle0') flame(g, o.x + 1.6, o.y + 2.7, t, 1.2);
     const c = SMOKE[name]; if (c) for (let i = 0; i < 4; i++) { const f = (t * .22 + i / 4 + o.id * .13) % 1; puff(g, '#e9e6e2', (o.x + c[0]) * T + f * f * 22 + Math.sin(t + i * 2) * 1.5, (o.y + c[1]) * T - f * 40, 3.5 + f * 10, .5 * (1 - f) * Math.min(1, f * 6)); }
     if (o.hp < o.max * .5) for (let i = 0; i < n * 2; i++) { const f = (t * .55 + i * .37) % 1; puff(g, '#4a4650', px + (i + .5) * T / 2 + Math.sin(t + i) * 4, py - 24 - f * 52, 6 + f * 14, .6 * (1 - f)); if (i % 2) flame(g, o.x + (i + .5) / 2, o.y + n - .7 - (i % 3) * .3, t + i, .7); }

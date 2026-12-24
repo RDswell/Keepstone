@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Keepstone</title>
-<meta name="claude:search" content="Keepstone is a small real-time strategy game played on a top-down map. The player sends villagers to gather food, wood, stone and gold, builds houses, farms, towers and walls, raises a camp into a castle in four stages, and survives night raids and a final siege. Works with touch or mouse and saves in the browser. Also known as: RTS, castle builder, base defence game.">
+<meta name="claude:search" content="Keepstone is a small real-time strategy game played on a top-down map. The player sends villagers to gather food, wood, stone and gold, builds houses, farms, towers and walls, raises a camp into a castle in four stages, and survives night raids and a final siege. Has challenges, a daily map, an endless mode and castle styles to earn. Works with touch or mouse and saves in the browser. Also known as: RTS, castle builder, base defence game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700;800&family=Grenze+Gotisch:wght@600;700&display=swap">
 <style>
@@ -69,6 +69,19 @@ svg.i{width:20px;height:20px;flex:none}
 #title .in{width:100%;max-width:420px;display:grid;gap:10px}#title button{min-height:54px;font-size:19px}
 </style>
 <div id="title"><div><h1 id="tHead">Keepstone</h1><p id="tText">Gather by day. Hold the wall by night. Turn a camp fire into a castle.</p></div>
-<div class="in"><div id="lvl" role="group" aria-label="Difficulty"></div><p id="lvlInfo"></p><div id="codeRow"><label for="code">Map code</label><input id="code" maxlength="9" placeholder="Random map" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="go" id="tGo">New game</button><button id="tAgain" hidden>Same map again</button><button id="tOld" hidden>Continue</button><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
+<div class="in"><ul id="news" hidden></ul><button class="go" id="tKeep" hidden>Keep playing</button><div id="lvl" role="group" aria-label="Difficulty"></div><div id="mode" role="group" aria-label="Kind of game"></div><p id="lvlInfo"></p><div id="codeRow"><label for="code">Map code</label><input id="code" maxlength="9" placeholder="Random map" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="go" id="tGo">New game</button><button id="tAgain" hidden>Same map again</button><button id="tOld" hidden>Continue</button><div id="more"><button data-s="chal">Challenges</button><button data-s="rec">Records</button><button data-s="style">Styles</button></div><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
+
+<style>
+#mode,#more{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}#more{grid-template-columns:repeat(3,1fr)}#title #mode button,#title #more button{min-height:46px;font-size:17px;padding:6px 4px}#mode button[aria-pressed=true]{background:#fff;color:var(--p)}
+#news{list-style:none;margin:0;padding:10px 14px;background:#fff;color:#1d2b4a;border-radius:12px;font-weight:700;text-align:start}#news li{padding:3px 0}
+#title.end #lvl,#title.end #mode,#title.end #lvlInfo,#title.end #codeRow{display:none}
+#sheet{position:fixed;inset:0;background:var(--p);overflow:auto;touch-action:pan-y;overscroll-behavior:contain}#sheet .in{max-width:560px;margin:0 auto;padding:16px 16px 40px}
+#sheet header{display:flex;align-items:center;gap:12px;position:sticky;top:0;background:var(--p);padding:8px 0 10px;z-index:1}#sheet h2{font-size:38px;flex:1}#sheet h3{font-size:18px;margin:22px 0 8px}
+#sheet p{margin:0 0 12px;color:var(--dim)}#sheet .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;text-align:start;margin-bottom:8px;padding:12px 14px;font-weight:500}
+#sheet .item b{font-size:18px}#sheet .item span{color:var(--dim)}#sheet .item em{grid-row:1/3;grid-column:2;font-style:normal;font-weight:800;color:var(--go);text-align:end}#sheet .item.main{background:var(--go);color:#2a2100}#sheet .item.main span,#sheet .item.main em{color:#4c3d00}
+#sheet table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#sheet td,#sheet th{padding:10px 6px;text-align:end;border-bottom:1px solid var(--p2)}#sheet td:first-child,#sheet th:first-child{text-align:start}#sheet th{color:var(--dim);font-weight:500}
+.styles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.styles button{display:grid;justify-items:center;gap:2px;padding:10px 8px;line-height:1.2}.styles button[aria-pressed=true]{outline:3px solid var(--go)}.styles canvas{width:120px;height:140px}.styles small{font-size:14px;font-weight:500;color:var(--dim)}.styles .lock canvas{filter:brightness(.62) saturate(.8)}
+</style>
+<div id="sheet" hidden></div>
 <script type="module" src="src/main.js"></script>
 </body></html>

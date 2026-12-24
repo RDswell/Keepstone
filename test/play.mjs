@@ -1,6 +1,7 @@
 // A scripted player finishes whole games so we notice when a change breaks the balance.
 //   node test/play.mjs [games]
 import assert from 'node:assert';
+import { CHALLENGES, STYLES as LOOKS, seedOf, judge, tidy, passed, daySeed } from '../src/meta.js';
 import { Game, BUILD, LEVELS, LANDS, W, H, toCode, fromCode } from '../src/sim.js';
 
 function spot(g, k, cx, cy, from = 4) {
@@ -36,8 +37,8 @@ function think(g, st = STYLES.steady) {
   if (g.foes.length) { // soldiers go to meet whoever is close to town
     const near = g.foes.map(f => [Math.hypot(f.x - c, f.y - c), f]).filter(f => f[0] < 15).sort((a, b) => a[0] - b[0]); if (near.length) s.units.filter(u => ['spearman', 'archer'].includes(u.k) && u.do === 'idle').forEach((u, i) => g.attack([u], near[i % Math.min(3, near.length)][1]));
   }
-  if (v.length < (st.slow ? 15 : 22) && g.castle.q.length < 1) g.train(g.castle, 'villager');
-  if (g.room - g.people.length - g.queued < 3 && !s.blds.some(b => b.k === 'house' && b.done < 1)) put('house');
+  if (v.length < Math.min(st.slow ? 15 : 22, (g.s.rules.cap || 99) * .55) && g.castle.q.length < 1) g.train(g.castle, 'villager');
+  if (g.room !== g.s.rules.cap && g.room - g.people.length - g.queued < 3 && !s.blds.some(b => b.k === 'house' && b.done < 1)) put('house');
   if (n('farm') < Math.min(7, v.length / 3)) put('farm');
   if (s.stage < 3 && !s.up && (s.stage < 2 || army + n('tower') * 2 > 9 + 5 * g.level.size)) g.raise();
   if (s.stage && !s.study) for (const k of st.tech) if (g.study(k) === '') break;
@@ -48,15 +49,15 @@ function think(g, st = STYLES.steady) {
   if (b && army < (5 + s.raids * 1.3) * st.army * (.6 + .4 * g.level.size) && b.q.length < 2) g.train(b, s.res.gold > 20 && army % 2 ? 'archer' : 'spearman');
   if (!g.foes.length) for (const b of s.blds) if (b.hp < b.max && b.done >= 1) g.work(v.filter(u => u.do !== 'build').slice(0, 2), b);
 }
-function play(seed, bot, lvl = 1, limit = 60 * 60) {
-  const st = STYLES[bot], g = new Game(seed, null, lvl), log = [];
+function play(seed, bot, lvl = 1, limit = 60 * 60, mode = {}) {
+  const st = STYLES[bot], g = new Game(seed, null, lvl, mode), log = [];
   let ms = 0;
   for (let i = 0; g.s.t < limit && !g.s.over; i++) {
     if (bot && i % (st.slow ? 160 : 20) === 0) think(g, st); const t0 = performance.now(); g.step(.05); ms = Math.max(ms, performance.now() - t0);
     for (const e of g.events) if (e.type === 'stage') log.push((g.s.t / 60).toFixed(1)); g.events.length = 0;
     for (const k in g.s.res) assert(g.s.res[k] >= 0, k + ' went negative');
   }
-  return { seed, land: g.s.land, quelled: g.s.quelled, ruins: g.s.sites.filter(o => o.k === 'ruin' && o.done).length, end: g.s.over || 'timeout', min: +(g.s.t / 60).toFixed(1), stages: log.join(' / '), raids: g.s.raids, killed: g.s.killed, people: g.people.length, slowest: +ms.toFixed(1) };
+  return { s: g.s, seed, land: g.s.land, quelled: g.s.quelled, ruins: g.s.sites.filter(o => o.k === 'ruin' && o.done).length, end: g.s.over || 'timeout', min: +(g.s.t / 60).toFixed(1), stages: log.join(' / '), raids: g.s.raids, killed: g.s.killed, people: g.people.length, slowest: +ms.toFixed(1) };
 }
 // The same number of maps from each kind of land
 const pool = LANDS.map((_, l) => { const a = []; for (let n = 11; a.length < 20; n += 7919) if (new Game(n).s.land === l) a.push(n); return a; });
@@ -124,4 +125,15 @@ assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s)
   const weak = wall.find(b => b.x === 22 && b.y === 33); weak.hp = 25; const path = g.route({ x: 26.5, y: 46.5 }, { x: 24, y: 24, s: 4 }, true); assert(path.some(([x, y]) => Math.floor(x) === 22 && Math.floor(y) === 33), 'raiders should find the weak wall');
   const ram = g.addUnit('ram', 26, 45), foe = g.addUnit('raider', 27, 45), [a, b] = [ram.hp, foe.hp]; g.strike(ram, 10, true); g.strike(foe, 10, true); assert(a - ram.hp < 3 && b - foe.hp === 10);
   g.siege(); assert.equal(g.foes.filter(f => f.k === 'warlord').length, 1); const boss = g.foes.find(f => f.k === 'warlord'), other = g.foes.find(f => f.k === 'brute'), hp = other.hp; boss.hp = 0; g.step(.05); assert(other.hp <= hp / 2 + 1, 'raiders lose heart'); console.log('Enemies: ok');
+}
+{ // Every challenge can be won by at least one of the scripted players
+  const rows = {}; for (const c of CHALLENGES) { const won = []; for (const st in STYLES) { const r = play(seedOf(c), st, c.lvl, 40 * 60, { rules: c.rules, chal: c.id }); if (r.end === 'won' && passed(c, r.s)) won.push(`${st} ${r.min}`); if (c.rules?.cap) assert(r.people <= c.rules.cap); if (c.rules?.ban) assert(!r.s.blds.some(b => c.rules.ban.includes(b.k))); if (c.rules?.noGold) assert(!Object.values(r.s.nodes).some(n => n.k === 'ore')); } rows[c.name] = won.join(', '); }
+  console.table(rows); for (const k in rows) assert(rows[k], k + ' looks impossible');
+}
+{ // Endless: no siege, it gets harder, and it does end
+  const out = ['steady', 'hunter', 'warlord'].map(st => { const r = play(pool[0][1], st, 1, 90 * 60, { endless: true }); return `${st} ${r.s.held} raids, ${r.min} min, ${r.end}`; }); console.log('Endless:', out.join(' | ')); assert(out.every(o => o.endsWith('lost')), 'endless should end some day');
+  // Records and styles
+  const rec = tidy(null), win = { over: 'won', lvl: 1, t: 900, held: 4 }; assert(judge(rec, win).some(n => n.includes('Crimson'))); assert.equal(rec.best[1], 900); judge(rec, { ...win, t: 1000 }); assert.equal(rec.best[1], 900); assert.equal(rec.wins[1], 2);
+  for (const c of CHALLENGES) judge(rec, { ...win, chal: c.id, quelled: 2 }); assert(LOOKS.find(l => l.id === 'gold').got(rec)); assert(!LOOKS.find(l => l.id === 'night').got(rec)); assert.equal(daySeed('2026-12-24'), daySeed('2026-12-24')); assert.notEqual(daySeed('2026-12-24'), daySeed('2026-12-25'));
+  const slow = tidy(null); judge(slow, { ...win, chal: 'swift', t: 5000 }); assert(!slow.chal.swift, 'too slow does not count'); console.log('Records: ok');
 }

@@ -22,6 +22,15 @@ Then open http://localhost:8000. There is nothing to install or build.
 | Shelter villagers | Bell | H |
 | Shortcuts | | B build, I idle, M army, G group, P pause, Esc cancel |
 
+## Ways to play
+
+- **Castle:** raise the castle, then survive the final siege.
+- **Endless:** no siege. Raids keep growing, with a warlord every fifth raid. You can also keep playing after a win.
+- **Today's map:** a new map each day, the same for everyone.
+- **Challenges:** six set maps with a twist, such as winning without towers or with no gold to mine.
+
+Wins, challenges and long endless runs earn castle styles. Records stay in the browser they were set in.
+
 ## Maps
 
 Each game has a five-letter map code, shown when you pause or finish. Type it on the title screen, or give it to
@@ -55,7 +64,7 @@ retreat for a few seconds instead. Attack sends the chosen soldiers to the neare
     node test/play.mjs
 
 Six scripted players with different strategies finish whole games on every difficulty. The test checks that
-each strategy can win on normal, that towers alone are not enough, that hard is harder, and that saves still load. It also checks 200 maps for
-fairness: resources near home, a way in for raiders, and no ruin or camp sealed off. It takes about two minutes.
+each strategy can win on normal, that towers alone are not enough, that hard is harder, and that saves still load. It also checks that every challenge can be won, and 200 maps for
+fairness: resources near home, a way in for raiders, and no ruin or camp sealed off. It takes a few minutes.
 
 See [PLAN.md](PLAN.md) for the roadmap.

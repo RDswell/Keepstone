@@ -1,7 +1,8 @@
 // Input, panels, saving and the frame loop.
 import { Game, BUILD, UNIT, STAGES, SHELTER, LEVELS, TECH, LOT, LANDS, SEEDS, toCode, fromCode, W, H, size, mid } from './sim.js';
-import { draw, minimap, icon as picture, loadArt, setThrift, T } from './draw.js';
+import { draw, minimap, icon as picture, loadArt, setThrift, setStyle, T } from './draw.js';
 import { Sound } from './sound.js';
+import { CHALLENGES, STYLES, seedOf, today, daySeed, judge, tidy, passed, clock as mmss } from './meta.js';
 
 const $ = i => document.getElementById(i), cv = $('map'), ctx = cv.getContext('2d'), mini = $('mini').getContext('2d');
 const KEY = 'keepstone-1', coarse = matchMedia('(pointer:coarse)').matches;
@@ -20,14 +21,14 @@ const GOALS = [
   [() => 'Build a house', 'Open Build. More room means more villagers', g => has(g, 'house')],
   [g => `Grow to 9 villagers (${count(g)})`, 'Tap your camp to train them', g => count(g) >= 9],
   [() => 'Build a farm', 'Berries run out, farms never do', g => has(g, 'farm')],
-  [() => 'Build a tower', 'The first raid comes on the second night', g => has(g, 'tower')],
+  [() => 'Build a tower', g => g.firstRaid === 1 ? 'The first raid comes tonight' : 'The first raid comes on the second night', g => has(g, 'tower') || g.banned('tower')],
   [() => 'Search a ruin', 'Send a villager into the fog to find one', g => !g.s.sites.length || g.s.sites.some(o => o.done)],
   [() => 'Raise the timber hall', 'Tap your camp to see the cost', g => g.s.stage >= 1],
   [() => 'Choose an upgrade', 'Tap your hall, then Upgrades', g => g.s.study || Object.values(g.s.tech).some(Boolean)],
   [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'Then drag from a soldier to where they should go', g => g.people.length - count(g) >= 4],
   [() => 'Raise the stone keep', 'A storehouse next to rock speeds up stone', g => g.s.stage >= 2],
-  [() => 'Raise the castle', 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
-  [() => 'Survive the siege', 'Bring down the warlord and the rest lose heart', () => false],
+  [() => 'Raise the castle', g => g.s.endless ? 'The strongest walls you can have' : 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
+  [g => g.s.endless ? `Hold out (${g.s.held || 0} raids held)` : 'Survive the siege', g => g.s.endless ? 'Every fifth raid brings a warlord' : 'Bring down the warlord and the rest lose heart', () => false],
 ];
 const has = (g, k) => g.s.blds.some(b => b.k === k && b.done >= 1), count = g => g.s.units.filter(u => u.k === 'villager').length;
 
@@ -47,6 +48,7 @@ const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); retu
 setInterval(save, 5000); addEventListener('visibilitychange', () => { if (document.hidden) { save(); snd?.ctx.suspend(); } else snd?.ctx.resume(); });
 
 // ---- screens
+let demoing = false, lastRun = null;
 function demo() { // the title screen shows a finished castle at work
   let n = 4; do game = new Game(n++); while (game.s.land !== 0); const s = game.s; s.fog = null; s.sites = []; s.units = s.units.filter(u => !UNIT[u.k].foe); game.look();
   for (let y = 19; y < 35; y++) for (let x = 18; x < 34; x++) { delete s.nodes[y * W + x]; delete s.water[y * W + x]; } game.index(); s.res = { food: 999, wood: 9999, stone: 9999, gold: 999 }; s.stage = 3; s.t = 30;
@@ -54,24 +56,54 @@ function demo() { // the title screen shows a finished castle at work
   for (const y of [20, 32]) for (let x = 20; x < 32; x++) { const b = game.place('wall', x, y, []); if (b) { b.done = 1; b.hp = b.max; } }
   for (let i = 0; i < 6; i++) game.addUnit('villager', 24 + i, 29); game.addUnit('spearman', 25, 33.6); game.addUnit('spearman', 27, 33.6); game.index();
   s.units.forEach((u, i) => { u.do = 'idle'; u.back = null; if (u.k !== 'villager') return; const f = s.blds.filter(b => b.k === 'farm')[i]; if (f) return game.farm(u, f); u.kind = ['tree', 'rock', 'tree', 'ore'][i % 4]; const n = game.nearNode(u.kind, W / 2, H / 2, u, null, 20); if (n) game.toNode(u, n.key); });
-  view = { x: W / 2, y: H / 2 + .9, z: Math.max(.75, Math.min(1.5, vw / 480)) };
+  demoing = true; view = { x: W / 2, y: H / 2 + .9, z: Math.max(.75, Math.min(1.5, vw / 480)) };
 }
-function start(saved, seed) {
-  game = saved ? new Game(0, saved) : new Game(seed ?? Math.floor(Math.random() * SEEDS), null, lvl);
+function start(saved, seed, mode = {}) {
+  demoing = false; if (!saved) { seed ??= Math.floor(Math.random() * SEEDS); lastRun = { seed, lvl: mode.lvl ?? lvl, mode }; }
+  game = saved ? new Game(0, saved) : new Game(seed, null, mode.lvl ?? lvl, mode); $('sheet').hidden = true;
   Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear(); ui.site = 0; ui.foe = 0; ui.ups = false; ui.order = null;
   view = { x: W / 2, y: H / 2, z: vw < 700 ? 1 : 1.35 }; playing = true; paused = false; $('title').hidden = true; chrome(true); refresh(); save();
-  if (!saved) toast(`${LANDS[game.s.land].name}. ${LANDS[game.s.land].info}`), toastEnd += 3500;
+  if (!saved) toast(`${mode.name ? mode.name + '. ' : ''}${LANDS[game.s.land].name}. ${LANDS[game.s.land].info}`), toastEnd += 3500;
 }
 const code = () => game.s.fog ? ` Map code: ${toCode(game.s.seed)}.` : '';
 function chrome(on) { for (const i of ['top', 'info', 'side', 'dock']) $(i).hidden = !on; }
 function title(head, text) {
-  playing = false; chrome(false); $('title').hidden = false; $('tHead').textContent = head; $('tText').textContent = text; $('tOld').hidden = !load(); $('tHelp').hidden = head !== 'Keepstone'; $('tAgain').hidden = head === 'Keepstone' || !game.s.fog;
+  playing = false; chrome(false); $('title').hidden = false; $('tHead').textContent = head; $('tText').textContent = text; $('tOld').hidden = !load(); $('tHelp').hidden = head !== 'Keepstone' || rec.games > 0; const end = head !== 'Keepstone', s = game.s; $('title').classList.toggle('end', end);
+  $('tAgain').hidden = !end || !s.fog; $('tAgain').textContent = s.chal ? 'Try this challenge again' : 'Same map again'; $('tKeep').hidden = !(end && s.over === 'won'); $('tGo').textContent = end ? 'New map' : 'New game'; $('tGo').classList.toggle('go', !end || s.over !== 'won');
+  $('news').hidden = !(end && news.length); $('news').innerHTML = news.map(n => `<li>${n}</li>`).join('');
 }
+// ---- records, challenges and styles
+const REC = 'keepstone-records'; let rec = tidy(null), news = [], style = 'royal', endless = false; const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* not remembered */ } }, fetchKey = k => { try { return localStorage.getItem(k); } catch { return null; } };
+try { rec = tidy(JSON.parse(fetchKey(REC))); } catch { /* damaged: start afresh */ } style = fetchKey('keepstone-style') || 'royal'; endless = fetchKey('keepstone-endless') === '1';
+const styleNow = () => { const s = STYLES.find(s => s.id === style); return s && s.got(rec) ? s : STYLES[0]; };
+function chalLine() { // the challenge being played, and how it is going
+  const c = CHALLENGES.find(c => c.id === game.s.chal); if (!c || game.s.won) return ''; const left = c.limit && c.limit - game.s.t;
+  return `<small style="color:var(--go)">${c.name}: ${c.limit ? (left > 0 ? `${mmss(left)} left` : 'time is up') : c.id === 'hunt' ? `${game.s.quelled} of 2 camps cleared` : c.info.toLowerCase()}</small>`;
+}
+const play = (c, seed) => c.id === 'daily' ? start(null, seed, { lvl: 1, daily: c.day, name: "Today's map" }) : start(null, seedOf(c), { lvl: c.lvl, rules: c.rules, chal: c.id, name: c.name });
+function sheet(k) {
+  const e = $('sheet'), top = t => `<div class="in"><header><h2>${t}</h2><button data-x aria-label="Close" style="width:48px">✕</button></header>`, day = today(); let h;
+  if (k === 'chal') h = top('Challenges') + `<button class="item main" data-c="daily"><b>Today's map</b><span>A new map every day, the same for everyone. Played on Normal</span><em>${rec.daily[day] ? mmss(rec.daily[day]) : 'Play'}</em></button><h3>${CHALLENGES.filter(c => rec.chal[c.id]).length} of ${CHALLENGES.length} complete</h3>` + CHALLENGES.map(c => `<button class="item" data-c="${c.id}"><b>${c.name}</b><span>${c.info}</span><em>${rec.chal[c.id] ? '★ ' + mmss(rec.chal[c.id]) : 'Play'}</em></button>`).join('');
+  if (k === 'rec') h = top('Records') + `<table><tr><th></th>${LEVELS.map(l => `<th>${l.name}</th>`).join('')}</tr><tr><td>Best time</td>${rec.best.map(t => `<td>${t ? mmss(t) : '–'}</td>`).join('')}</tr><tr><td>Wins</td>${rec.wins.map(t => `<td>${t}</td>`).join('')}</tr><tr><td>Endless raids held</td>${rec.endless.map(t => `<td>${t || '–'}</td>`).join('')}</tr></table><h3>Daily maps</h3>${Object.keys(rec.daily).length ? `<table>${Object.keys(rec.daily).sort().reverse().slice(0, 7).map(d => `<tr><td>${d === day ? 'Today' : new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</td><td>${mmss(rec.daily[d])}</td></tr>`).join('')}</table>` : '<p>Win a daily map and it shows here.</p>'}<h3>${rec.games} game${rec.games === 1 ? '' : 's'} finished</h3><p>Records are kept in this browser on this device.</p>`;
+  if (k === 'style') h = top('Castle styles') + `<p>Only the look changes. Tap one you have earned to use it.</p><div class="styles">${STYLES.map(s => { const ok = s.got(rec); return `<button data-y="${s.id}" class="${ok ? '' : 'lock'}" ${ok ? '' : 'disabled'} aria-pressed="${s === styleNow()}" style="opacity:1"><canvas width="240" height="280" data-p="${s.id}"></canvas><b>${s.name}</b><small>${ok ? (s === styleNow() ? 'In use' : 'Tap to use') : s.how}</small></button>`; }).join('')}</div>`;
+  e.innerHTML = h + '</div>'; e.hidden = false; e.scrollTop = 0; if (k === 'style') { for (const c of e.querySelectorAll('[data-p]')) { setStyle(STYLES.find(s => s.id === c.dataset.p)); picture(c, 'castle', 3); } setStyle(styleNow()); }
+}
+$('more').onclick = e => { const k = e.target.dataset.s; if (k) { say('tap'); sheet(k); } };
+$('sheet').onclick = e => {
+  if (e.target.closest('[data-x]')) { $('sheet').hidden = true; return say('tap'); } const c = e.target.closest('[data-c]')?.dataset.c, y = e.target.closest('[data-y]')?.dataset.y;
+  if (c === 'daily') play({ id: 'daily', day: today() }, daySeed(today())); else if (c) play(CHALLENGES.find(x => x.id === c));
+  if (y) { style = y; store('keepstone-style', y); say('built'); const at = $('sheet').scrollTop; sheet('style'); $('sheet').scrollTop = at; }
+};
+const MODES = [['Castle', () => LEVELS[lvl].info], ['Endless', () => 'No final siege. Hold out as long as you can']];
+const showMode = () => { $('mode').innerHTML = MODES.map((m, i) => `<button data-n="${i}" aria-pressed="${!!i === endless}">${m[0]}</button>`).join(''); const b = endless ? rec.endless[lvl] : rec.best[lvl]; $('lvlInfo').textContent = MODES[+endless][1]() + (b ? `. Best: ${endless ? b + ' raids' : mmss(b)}` : ''); };
+$('mode').onclick = e => { const n = e.target.dataset.n; if (n == null) return; endless = n === '1'; store('keepstone-endless', n); showMode(); say('tap'); };
+$('tKeep').onclick = () => { game.goOn(); start(game.s); toast('Endless now. Hold out as long as you can'); };
+
 let lvl = 1; try { lvl = LEVELS[localStorage.getItem('keepstone-level')] ? +localStorage.getItem('keepstone-level') : 1; } catch { /* default: normal */ }
-function showLevel() { $('lvl').innerHTML = LEVELS.map((l, i) => `<button data-n="${i}" aria-pressed="${i === lvl}">${l.name}</button>`).join(''); $('lvlInfo').textContent = LEVELS[lvl].info; }
+function showLevel() { $('lvl').innerHTML = LEVELS.map((l, i) => `<button data-n="${i}" aria-pressed="${i === lvl}">${l.name}</button>`).join(''); showMode(); }
 $('lvl').onclick = e => { const n = e.target.dataset.n; if (n == null) return; lvl = +n; try { localStorage.setItem('keepstone-level', n); } catch { /* not remembered */ } showLevel(); say('tap'); }; showLevel();
-$('tGo').onclick = () => { const t = $('code').value.trim(), n = t ? fromCode(t) : undefined; if (n === null) { $('lvlInfo').textContent = 'That code does not look right. It has five letters, like ' + toCode(1234567); $('code').focus(); return; } $('code').blur(); start(null, n); };
-$('tAgain').onclick = () => start(null, game.s.seed); $('code').onkeydown = e => { if (e.key === 'Enter') $('tGo').click(); }; $('tOld').onclick = () => start(load());
+$('tGo').onclick = () => { const t = $('code').value.trim(), n = t ? fromCode(t) : undefined; if (n === null) { $('lvlInfo').textContent = 'That code does not look right. It has five letters, like ' + toCode(1234567); $('code').focus(); return; } $('code').blur(); start(null, n, { endless }); };
+$('tAgain').onclick = () => { const s = game.s; start(null, s.seed, lastRun?.seed === s.seed ? lastRun.mode : { lvl: s.lvl, endless: s.endless && !s.won, rules: s.rules, chal: s.chal, daily: s.daily }); }; $('code').onkeydown = e => { if (e.key === 'Enter') $('tGo').click(); }; $('tOld').onclick = () => start(load());
 
 // ---- messages
 let toastEnd = 0, toastAt = null; $('toast').onclick = () => { if (toastAt) { view.x = toastAt.x; view.y = toastAt.y; clampView(); } $('toast').hidden = true; };
@@ -120,9 +152,14 @@ function listen() {
     if (e.type === 'siege') toast(`The siege has begun! Their warlord comes from the ${SIDES[e.side]}`, 1, { x: W / 2, y: H / 2 });
     if (e.type === 'bell') toast('Villagers are taking shelter'); if (e.type === 'clear') toast('All clear. Back to work');
     if (e.type === 'lost') { shake = 1; for (let i = 0; i < 6; i++) fx({ type: 'puff', x: W / 2 + (i % 3 - 1) * 1.4, y: H / 2 + (i % 2) - 1, n: 18, r: 3, c: '#8d8576', d: 1.6, t: time + i * .12 }); }
-    if (e.type === 'stage') { toast(e.stage === 3 ? 'The castle stands! The siege is coming' : `${STAGES[e.stage].name} finished`); fx({ type: 'puff', x: W / 2, y: H / 2, n: 24, r: 4, c: '#fff6cf', d: 1.4 }); }
+    if (e.type === 'stage') { toast(e.stage === 3 ? (game.s.endless ? 'The castle stands!' : 'The castle stands! The siege is coming') : `${STAGES[e.stage].name} finished`); fx({ type: 'puff', x: W / 2, y: H / 2, n: 24, r: 4, c: '#fff6cf', d: 1.4 }); }
     if (e.type === 'idle') toast({ berry: 'No berries left nearby. Build a farm', tree: 'No trees left nearby', rock: 'No rock left nearby', ore: 'No gold left nearby' }[e.kind]);
-    if (e.type === 'won' || e.type === 'lost') { const m = Math.round(game.s.t / 60), s = game.s; wipe(); setTimeout(() => e.type === 'won' ? title(s.lvl === 2 ? 'Legend' : 'Victory', `${game.level.name} beaten. Your castle stands after ${s.raids} raids and a siege. ${m} minutes, ${s.killed} raiders beaten.${code()}`) : title('Fallen', `Your ${STAGES[s.stage].name.toLowerCase()} fell on day ${game.day}. Towers near the edge of town buy you time.${code()}`), 1600); }
+    if (e.type === 'held' && game.s.endless) toast(`Raid ${e.n} held${e.n === rec.endless[game.s.lvl ?? 1] + 1 && e.n > 1 ? '. That is a new record' : ''}`);
+    if (e.type === 'won' || e.type === 'lost') {
+      const s = game.s, again = s.won; s.over = e.type; news = again && e.type === 'won' ? [] : judge(rec, s); store(REC, JSON.stringify(rec)); if (e.type === 'won') s.won = true; wipe();
+      const c = CHALLENGES.find(c => c.id === s.chal), n = s.held || 0;
+      setTimeout(() => { e.type === 'won' ? title(c && !passed(c, s) ? 'So close' : s.lvl === 2 ? 'Legend' : 'Victory', `Won on ${game.level.name} in ${mmss(s.t)}, with ${s.killed} raiders beaten.${code()}`) : s.endless ? title('Well held', `You held off ${n} raid${n === 1 ? '' : 's'} on ${game.level.name} before the ${STAGES[s.stage].name.toLowerCase()} fell.${code()}`) : title('Fallen', `Your ${STAGES[s.stage].name.toLowerCase()} fell on day ${game.day}. ${s.raids > 2 ? 'Spearmen stop the rams that towers cannot' : 'A tower and a few soldiers by the second night buy you time'}.${code()}`); setStyle(styleNow()); }, 1600);
+    }
   }
   ui.fx = ui.fx.filter(e => time - e.t < e.d);
 }
@@ -141,7 +178,7 @@ function panel() {
   if (ui.ghost) {
     const d = BUILD[ui.ghost.k];
     h = head(d.name) + `<p>${d.info}. ${ui.ghost.k === 'wall' ? '' : coarse ? 'Tap the map to move it.' : 'Click the map to place it.'}</p>` + (coarse && ui.ghost.k !== 'wall' ? `<button class="go" style="width:100%" data-a="place">Build here ${cost(d.cost)}</button>` : cost(d.cost));
-  } else if (ui.menu) h = head('Build') + `<div class="cards">${Object.keys(BUILD).filter(k => k !== 'castle').map(k => `<button class="card" data-a="ghost" data-k="${k}"><canvas width="128" height="116" data-art="${k}"></canvas><span>${BUILD[k].name}</span>${cost(BUILD[k].cost)}</button>`).join('')}</div>`;
+  } else if (ui.menu) h = head('Build') + `<div class="cards">${Object.keys(BUILD).filter(k => k !== 'castle' && !game.banned(k)).map(k => `<button class="card" data-a="ghost" data-k="${k}"><canvas width="128" height="116" data-art="${k}"></canvas><span>${BUILD[k].name}</span>${cost(BUILD[k].cost)}</button>`).join('')}</div>`;
   else if (us.length) {
     const by = {}; us.forEach(u => by[u.k] = (by[u.k] || 0) + 1);
     const t = Object.entries(by).map(([k, c]) => `${c} ${c > 1 ? { villager: 'villagers', spearman: 'spearmen', archer: 'archers' }[k] : UNIT[k].name.toLowerCase()}`).join(', ');
@@ -158,7 +195,7 @@ function panel() {
       if (s.up) h += `<p>Raising the ${nx.name.toLowerCase()}</p><div class="track"><i id="ubar"></i></div>`;
       h += `<div class="row">${trainBtn(b, 'villager')}${nx && !s.up ? `<button class="card go" data-a="raise"><span>Raise ${nx.name.toLowerCase()}</span>${cost(nx.cost).replace(/#d5d8e2/g, '#7c8194').replace(/#ffd23f/g, '#a87400').replace(/#ff7d92/g, '#c42847').replace(/#d59a5e/g, '#8a5526')}</button>` : ''}</div>`;
       h += s.stage ? `<button style="width:100%;margin-top:8px" data-a="ups">Upgrades${s.study ? `: ${TECH[s.study.k].name.toLowerCase()} under way` : ''}</button>` : '';
-      h += `<p style="margin:10px 0 0">${nx && !s.up ? nx.info + '. ' : ''}${b.rally != null ? `New villagers go to ${({ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'berries' })[b.rallyKind]}.` : `${coarse ? 'Tap' : 'Right-click'} a tree or rock now to send new villagers there.`}</p>`;
+      h += `<p style="margin:10px 0 0">${nx && !s.up ? (s.endless && s.stage === 2 ? 'The strongest arrows and walls' : nx.info) + '. ' : ''}${b.rally != null ? `New villagers go to ${({ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'berries' })[b.rallyKind]}.` : `${coarse ? 'Tap' : 'Right-click'} a tree or rock now to send new villagers there.`}</p>`;
     } else {
       if (b.done < 1) h += '<p>Under construction.</p>'; else if (b.k === 'market') h += '<p>Prices shift as you trade, then settle again.</p><div class="trade">' + ['food', 'wood', 'stone'].map(k => `<span>${icon(k)}${LOT}</span><button data-a="trade" data-k="${k}"><span>Sell for ${game.sellFor(k)}${icon('gold')}</span></button><button data-a="trade" data-k="${k}" data-buy="1"><span>Buy for ${game.buyFor(k)}${icon('gold')}</span></button>`).join('') + '</div>'; else if (b.k === 'barracks') h += queue(b) + `<div class="row" style="margin-bottom:8px">${trainBtn(b, 'spearman')}${trainBtn(b, 'archer')}</div><p>${b.post ? 'New soldiers go to the flag.' : 'New soldiers wait at the door.'} ${coarse ? 'Tap' : 'Right-click'} the ground to ${b.post ? 'move the flag' : 'plant a flag for them'}.</p>`; else h += `<p>${BUILD[b.k].info}.${b.k === 'house' || b.k === 'tower' ? ` Shelters ${SHELTER[b.k]} villagers when the bell rings.` : ''}${b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? ' Nobody works here yet.' : ''}</p>`;
       h += `<div class="row">${b.done < 1 || b.hp < b.max ? `<button data-a="help">${b.done < 1 ? 'Send a builder' : 'Repair'}</button>` : b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? '<button class="go" data-a="help">Send a villager</button>' : ''}<button data-a="raze">${b.done < 1 ? 'Cancel' : 'Tear down'}</button></div>`;
@@ -184,11 +221,11 @@ function refresh() {
   const foes = game.foes.length, left = Math.ceil(game.nextRaid), mm = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
   $('clock').innerHTML = `<b>Day ${game.day}</b> ` + (foes ? `${foes} raider${foes > 1 ? 's' : ''} attacking` : s.siege ? `Siege in ${Math.ceil(s.siege.in)}` : `Raid from ${SIDES[s.side]} in ${mm(left)}`);
   $('clock').className = foes || s.siege || left <= 15 ? 'warn' : '';
-  s.goal ??= 0; while (s.goal < GOALS.length - 1 && GOALS[s.goal][2](game)) s.goal++;
-  $('goal').innerHTML = `${GOALS[s.goal][0](game)}<small>${GOALS[s.goal][1]}</small>`;
+  s.goal = Math.min(s.goal ?? 0, GOALS.length - 1); while (s.goal < GOALS.length - 1 && GOALS[s.goal][2](game)) s.goal++;
+  $('goal').innerHTML = `${GOALS[s.goal][0](game)}<small>${typeof GOALS[s.goal][1] === 'string' ? GOALS[s.goal][1] : GOALS[s.goal][1](game)}</small>${chalLine()}`;
   $('bIdle').textContent = idle ? `Idle ${idle}` : 'Idle'; $('bIdle').disabled = !idle; $('bIdle').className = idle ? 'call' : '';
   $('bArmy').textContent = army ? `Army ${army}` : 'Army'; $('bArmy').disabled = !army; $('bBox').className = ui.grouping ? 'on' : ''; $('bBuild').className = ui.menu || ui.ghost ? 'on' : '';
-  const boss = s.siege && s.units.find(u => u.k === 'warlord'); $('boss').hidden = !boss; if (boss) $('bossbar').style.width = boss.hp / boss.max * 100 + '%';
+  const boss = (s.siege || s.endless) && s.units.find(u => u.k === 'warlord'); $('boss').hidden = !boss; if (boss) $('bossbar').style.width = boss.hp / boss.max * 100 + '%';
   $('bBell').textContent = s.bell ? 'All clear' : 'Bell'; $('bBell').className = s.bell ? 'on' : foes ? 'alarm' : '';
   const squads = [1, 2, 3].map(n => s.units.filter(u => u.sq === n).length), qs = squads.join(); $('squads').hidden = !squads.some(Boolean);
   if (qs !== squadSig) { squadSig = qs; $('squads').innerHTML = squads.map((c, i) => c ? `<button data-n="${i + 1}" aria-label="Squad ${i + 1}, ${c} soldiers"><b>${i + 1}</b> · ${c}</button>` : '').join(''); }
@@ -210,7 +247,7 @@ $('panel').onclick = e => {
   if (d.a === 'squad') { const n = +d.n, us = selected(), leave = us.every(u => u.sq === n); us.forEach(u => { u.sq = leave ? 0 : n; }); ui.squads = false; toast(leave ? `Left squad ${n}` : `Squad ${n}: ${game.s.units.filter(u => u.sq === n).length} soldiers`); }
   if (d.a === 'ghost') { if (!game.can(BUILD[d.k].cost)) return toast(lack(BUILD[d.k].cost), 1); const keep = selected(); clear(); keep.forEach(u => u.k === 'villager' && ui.sel.add(u.id)); ui.ghost = { k: d.k, ...free(d.k) }; }
   if (d.a === 'place') place();
-  if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? 'No room. Build a house' : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
+  if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? (game.room === game.s.rules?.cap ? `This challenge allows ${game.room} people` : 'No room. Build a house') : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
   if (d.a === 'squads') ui.squads = true;
   if (d.a === 'nearest') { const us = selected(), f = nearestFoe(us); if (f) { game.attack(us, f); ring(f.x, f.y, '#ff5d47'); } }
   if (d.a === 'home') { const c = mid(game.castle); game.move(selected(), c.x, c.y + 3.6); ring(c.x, c.y + 3.6); }
@@ -341,7 +378,7 @@ let nextUi = 0;
 function frame(now) {
   requestAnimationFrame(frame); pace(now - last); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (!paused || !playing) time += dt;
   const k = 9 * dt / Math.sqrt(view.z), held = (a, b) => keys.has(a) || keys.has(b); if (keys.size) { view.x += k * (held('d', 'arrowright') - held('a', 'arrowleft')); view.y += k * (held('s', 'arrowdown') - held('w', 'arrowup')); clampView(); }
-  if (!paused || !playing) for (let i = 0; i < (playing ? speed : 1); i++) { if (!playing) game.s.t = 30; game.step(dt); }
+  if (!paused || !playing) for (let i = 0; i < (playing ? speed : 1); i++) { if (demoing) game.s.t = 30; game.step(dt); }
   document.body.classList.toggle('aiming', !!ui.order); listen(); shake = Math.max(0, shake - dt * 1.4); const j = calm ? 0 : shake * .16;
   if (playing && !paused && Math.random() < dt * .22) say(game.night ? 'cricket' : 'bird', .8);
   draw(ctx, vw, vh, cv.width / vw, game, j ? { ...view, x: view.x + Math.sin(time * 61) * j, y: view.y + Math.cos(time * 53) * j } : view, ui, time);
@@ -357,7 +394,7 @@ async function boot(d) {
   resize(); chrome(false); $('title').classList.add('wait');
   try { await loadArt(f => { $('tHelp').textContent = `Loading ${Math.round(f * 100)}%`; }); } catch { $('tHelp').textContent = 'The pictures did not load. Check your connection and open the game again.'; return; }
   $('title').classList.remove('wait'); $('tHelp').textContent = 'Drag to look around, pinch to zoom, tap to choose and command.';
-  if (d?.s) start(d.s); else { demo(); title('Keepstone', $('tText').textContent); } requestAnimationFrame(frame); }
+  setStyle(styleNow()); if (d?.s) start(d.s); else { demo(); title('Keepstone', $('tText').textContent); } requestAnimationFrame(frame); }
 const hot = window.claude?.hot; hot?.snapshot?.(() => playing && !game.s.over ? { s: game.s } : {});
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
 export const debug = { get game() { return game; }, get view() { return view; }, ui, world };
