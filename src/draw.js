@@ -1,0 +1,198 @@
+// Paints a game state on a canvas. World units are tiles; one tile is T pixels before zoom.
+import { W, H, BUILD, UNIT, DUSK, DAY, size, mid } from './sim.js';
+export const T = 32;
+const C = { stone: '#d8d3c6', stoneD: '#a9a597', stoneDD: '#7f7d75', slate: '#3f5f93', slateD: '#2c4570', wood: '#9a6a3f', woodD: '#6d472a', plaster: '#efe3c4', thatch: '#dcae52', thatchD: '#b98a37', flag: '#e2402f', dark: '#2a2630' };
+const rnd = n => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+
+// ---- sprites are drawn once and reused. Origin is the bottom left of the footprint, y goes down.
+const cache = new Map(), Q = 3;
+function sprite(key, w, up, down, fn) {
+  let s = cache.get(key);
+  if (!s) { const c = document.createElement('canvas'); c.width = (w + 24) * Q; c.height = (up + down) * Q; const g = c.getContext('2d'); g.scale(Q, Q); g.translate(12, up); g.lineJoin = 'round'; fn(g); s = { c, w: w + 24, h: up + down, up }; cache.set(key, s); }
+  return s;
+}
+const box = (g, x, y, w, h, f) => { g.fillStyle = f; g.fillRect(x, y, w, h); };
+const poly = (g, f, ...p) => { g.fillStyle = f; g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fill(); };
+const oval = (g, f, x, y, a, b) => { g.fillStyle = f; g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill(); };
+const shade = (g, x, y, a, b) => oval(g, 'rgba(24,34,22,.26)', x, y, a, b);
+function flag(g, x, y, h = 16, s = 1) { box(g, x, y - h, 1.6, h, C.dark); poly(g, C.flag, x + 1.6, y - h, x + 1.6 + 13 * s, y - h + 3.5, x + 1.6, y - h + 8); }
+function stones(g, x, y, w, h, seed = 1) { g.fillStyle = 'rgba(90,88,80,.28)'; for (let i = 0; i < w * h / 70; i++) g.fillRect(x + rnd(seed + i) * (w - 6), y + rnd(seed + i + 50) * (h - 3), 5, 2); }
+function battlement(g, x, y, w, n) { const s = w / (2 * n - 1); for (let i = 0; i < n; i++) { box(g, x + i * 2 * s, y - 5, s, 5.5, C.stone); box(g, x + i * 2 * s, y - 5, s, 1.5, '#efebdf'); } }
+function block(g, x, y, w, h, top, n) { // stone block seen from the front with a flat roof
+  box(g, x, y - h - top, w, top, C.stoneDD); battlement(g, x, y - h - top + 1, w, n);
+  box(g, x, y - h, w, h, C.stone); box(g, x + w * .72, y - h, w * .28, h, C.stoneD); stones(g, x, y - h + 3, w, h - 4, w + h); battlement(g, x, y - h, w, n);
+}
+function cone(g, x, y, w, h) { poly(g, C.slate, x - 3, y, x + w / 2, y - h, x + w + 3, y); poly(g, C.slateD, x + w * .62, y, x + w / 2, y - h, x + w + 3, y); g.fillStyle = C.slateD; g.beginPath(); g.ellipse(x + w / 2, y, w / 2 + 3, 3, 0, 0, Math.PI); g.fill(); }
+function turret(g, x, y, w, h, roof) { box(g, x, y - h, w, h, C.stone); box(g, x + w * .65, y - h, w * .35, h, C.stoneD); stones(g, x, y - h, w, h, x + h); box(g, x - 2, y - h, w + 4, 5, C.stoneDD); box(g, x + w / 2 - 1.5, y - h * .6, 3, 8, C.dark); if (roof) cone(g, x, y - h, w, roof); else battlement(g, x - 2, y - h, w + 4, 3); }
+function gable(g, x, y, w, h, roof, a, b) { // a house with its long side to us
+  box(g, x, y - h, w, h, C.plaster); box(g, x, y - 3, w, 3, C.stoneD);
+  g.fillStyle = C.wood; for (const p of [0, .33, .66]) g.fillRect(x + w * p, y - h, 2.5, h); g.fillRect(x + w - 2.5, y - h, 2.5, h); g.fillRect(x, y - h, w, 2.5);
+  poly(g, a, x - 5, y - h + 3, x + 5, y - h - roof, x + w - 5, y - h - roof, x + w + 5, y - h + 3); g.strokeStyle = b; g.lineWidth = 1.2;
+  for (let i = 1; i < 5; i++) { g.beginPath(); g.moveTo(x - 5 + i * 2, y - h + 3 - i * (roof + 3) / 5); g.lineTo(x + w + 5 - i * 2, y - h + 3 - i * (roof + 3) / 5); g.stroke(); }
+  box(g, x + 4, y - h - roof - 1.5, w - 8, 3, b);
+}
+const win = (g, x, y) => { box(g, x - 1, y - 1, 7, 8, C.woodD); box(g, x, y, 5, 6, '#ffd978'); };
+const door = (g, x, y, w, h) => { g.fillStyle = C.woodD; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - h + w / 2); g.arc(x + w / 2, y - h + w / 2, w / 2, Math.PI, 0); g.lineTo(x + w, y); g.fill(); };
+function tent(g, x, y, w, h, c, d) { shade(g, x + w / 2, y, w / 2 + 3, 5); poly(g, c, x, y, x + w / 2, y - h, x + w, y); poly(g, d, x + w / 2, y - h, x + w, y, x + w * .72, y); poly(g, C.dark, x + w * .4, y, x + w / 2, y - h * .6, x + w * .6, y); }
+
+const ART = {
+  castle0(g) {
+    shade(g, 64, -52, 66, 56); oval(g, '#b79a68', 64, -54, 58, 46);
+    for (let i = 0; i < 17; i++) { const a = 3.3 + i * .185; box(g, 62 + Math.cos(a) * 58, -56 + Math.sin(a) * 44 - 15, 5, 19, i % 2 ? C.wood : '#87592f'); }
+    tent(g, 12, -46, 44, 34, C.plaster, '#cbbd97'); tent(g, 66, -56, 50, 42, C.flag, '#a92c20'); tent(g, 82, -14, 34, 25, C.plaster, '#cbbd97'); flag(g, 90, -96, 18);
+    for (let i = 0; i < 7; i++) oval(g, C.stoneDD, 46 + Math.cos(i) * 10, -20 + Math.sin(i) * 5, 3, 2.4); box(g, 38, -22, 16, 3, C.woodD);
+    poly(g, '#ff9b2f', 39, -21, 42, -32, 45, -27, 48, -37, 51, -27, 53, -21); poly(g, '#ffe07a', 43, -21, 47, -30, 50, -21);
+  },
+  castle1(g) {
+    shade(g, 66, -8, 70, 14); oval(g, '#b79a68', 64, -20, 64, 26);
+    gable(g, 26, -44, 92, 26, 34, C.thatchD, '#94692a');
+    gable(g, 8, -10, 74, 30, 32, C.thatch, C.thatchD); door(g, 36, -10, 16, 22); win(g, 16, -30); win(g, 66, -30);
+    box(g, 88, -58, 26, 50, C.wood); box(g, 106, -58, 8, 50, C.woodD); for (let i = 0; i < 6; i++) box(g, 88, -56 + i * 8, 26, 1.2, C.woodD); box(g, 84, -64, 34, 7, C.woodD); poly(g, C.thatch, 81, -64, 101, -88, 121, -64); poly(g, C.thatchD, 101, -88, 121, -64, 108, -64); flag(g, 100, -86, 20);
+    for (let i = 0; i < 4; i++) { box(g, 2 + i * 7, -14, 5, 14, i % 2 ? C.wood : '#87592f'); }
+  },
+  castle2(g) {
+    shade(g, 66, -8, 72, 14); block(g, 4, -46, 120, 26, 10, 12); block(g, 30, -30, 68, 74, 16, 6);
+    win(g, 44, -84); win(g, 62, -84); win(g, 80, -84); win(g, 53, -62); win(g, 71, -62);
+    turret(g, 0, -6, 24, 54, 0); turret(g, 104, -6, 24, 54, 0); block(g, 22, -4, 84, 26, 6, 9); door(g, 54, -4, 20, 24); flag(g, 63, -120, 24, 1.3); flag(g, 11, -64, 16); flag(g, 115, -64, 16);
+    box(g, 36, -92, 0, 0, C.flag);
+  },
+  castle3(g) {
+    shade(g, 66, -8, 76, 15); turret(g, 2, -62, 24, 62, 34); turret(g, 102, -62, 24, 62, 34); block(g, 20, -62, 88, 34, 8, 9);
+    block(g, 34, -34, 60, 92, 14, 6); turret(g, 28, -34, 16, 112, 30); turret(g, 84, -34, 16, 112, 30); turret(g, 54, -110, 20, 36, 32);
+    for (const y of [-112, -90, -68]) { win(g, 51, y); win(g, 72, y); } poly(g, C.flag, 60, -120, 69, -120, 69, -92, 64.5, -87, 60, -92); 
+    block(g, 10, -4, 108, 32, 7, 11); turret(g, -6, -2, 30, 58, 38); turret(g, 104, -2, 30, 58, 38);
+    box(g, 44, -48, 40, 46, C.stone); box(g, 74, -48, 10, 46, C.stoneD); battlement(g, 44, -48, 40, 5); door(g, 53, -2, 22, 30); g.strokeStyle = C.stoneD; g.lineWidth = 1; for (let i = 0; i < 4; i++) { g.beginPath(); g.moveTo(56 + i * 5, -3); g.lineTo(56 + i * 5, -26); g.stroke(); }
+    flag(g, 8, -96, 16); flag(g, 118, -96, 16); flag(g, 63.5, -176, 20, 1.4); flag(g, 13, -156, 14); flag(g, 113, -156, 14);
+  },
+  house(g) { shade(g, 34, -5, 36, 9); gable(g, 6, -8, 52, 20, 24, '#c9573c', '#9b3d2a'); door(g, 27, -8, 11, 16); win(g, 12, -22); win(g, 46, -22); box(g, 44, -60, 8, 18, C.stoneD); },
+  farm(g) { box(g, 1, -63, 62, 62, '#8b6a3e'); for (let i = 0; i < 6; i++) { box(g, 4, -58 + i * 10, 56, 4, '#76572f'); for (let j = 0; j < 11; j++) { const x = 5 + j * 5, y = -57 + i * 10; box(g, x, y - 5 - rnd(i * 11 + j) * 3, 2.4, 8, i % 2 ? '#e3c04b' : '#d2a93a'); box(g, x, y, 2.4, 3, '#7f9a3b'); } } g.strokeStyle = C.wood; g.lineWidth = 2; g.strokeRect(1, -63, 62, 62); for (const x of [0, 21, 42, 61]) { box(g, x, -68, 3, 8, C.woodD); box(g, x, -7, 3, 8, C.woodD); } },
+  store(g) { shade(g, 34, -5, 36, 9); box(g, 5, -30, 54, 24, C.woodD); poly(g, C.slate, 0, -28, 12, -54, 52, -54, 64, -28); g.strokeStyle = C.slateD; g.lineWidth = 1.2; for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(i * 3, -28 - i * 6.5); g.lineTo(64 - i * 3, -28 - i * 6.5); g.stroke(); } for (const x of [5, 31, 56]) box(g, x, -30, 3.5, 24, C.wood); for (let i = 0; i < 6; i++) { oval(g, '#c79257', 13 + (i % 3) * 7 + (i > 2 ? 3 : 0), -10 - (i > 2 ? 6 : 0), 3.6, 3.6); oval(g, C.wood, 13 + (i % 3) * 7 + (i > 2 ? 3 : 0), -10 - (i > 2 ? 6 : 0), 1.8, 1.8); } box(g, 38, -16, 14, 10, C.stone); box(g, 41, -22, 9, 7, C.stoneD); },
+  barracks(g) { shade(g, 50, -6, 54, 10); block(g, 6, -8, 84, 34, 14, 8); gable(g, 14, -38, 66, 10, 20, C.slate, C.slateD); door(g, 40, -8, 16, 22); for (const x of [16, 68]) { poly(g, C.flag, x, -36, x + 11, -36, x + 11, -19, x + 5.5, -14, x, -19); oval(g, '#ffd23f', x + 5.5, -27, 3, 3); } flag(g, 82, -54, 18); },
+  tower(g) { shade(g, 18, -3, 19, 6); turret(g, 5, -2, 22, 48, 0); box(g, 6, -76, 2, 22, C.woodD); box(g, 24, -76, 2, 22, C.woodD); cone(g, 4, -70, 24, 20); flag(g, 15, -88, 9, .7); },
+  tree0(g) { shade(g, 17, -4, 14, 5); box(g, 14, -14, 5, 11, C.woodD); for (const [y, w] of [[-10, 14], [-20, 12], [-30, 9]]) { poly(g, '#2c6650', 16.5 - w, y, 16.5, y - 19, 16.5 + w, y); poly(g, '#1f4f40', 16.5, y - 19, 16.5 + w, y, 20, y); } },
+  tree1(g) { shade(g, 17, -4, 15, 5); box(g, 14, -16, 5, 13, C.woodD); oval(g, '#2f6b45', 16, -27, 14, 13); oval(g, '#3f8452', 13, -31, 9, 8); oval(g, '#54995c', 11, -34, 4, 3.4); },
+  tree2(g) { shade(g, 17, -4, 14, 5); box(g, 14, -15, 5, 12, '#5d3f2a'); oval(g, '#35744a', 10, -22, 9, 8); oval(g, '#2a6044', 22, -23, 10, 9); oval(g, '#468b55', 16, -31, 10, 9); oval(g, '#5fa562', 14, -35, 4, 3); },
+  rock(g) { shade(g, 17, -4, 16, 6); poly(g, '#9b9ca3', 2, -5, 6, -20, 15, -27, 25, -21, 30, -5); poly(g, '#c6c7cb', 6, -20, 15, -27, 18, -16, 9, -11); poly(g, '#7c7d88', 18, -16, 25, -21, 30, -5, 19, -5); },
+  ore(g) { ART.rock(g); for (const [x, y, r] of [[10, -15, 3], [17, -21, 2.6], [22, -12, 3.2], [13, -8, 2.2]]) { oval(g, '#b97f10', x, y + .8, r, r); oval(g, '#ffd23f', x, y, r, r * .85); oval(g, '#fff2b0', x - .8, y - .8, r * .35, r * .3); } },
+  berry(g) { shade(g, 17, -4, 15, 5); oval(g, '#3d7a3f', 16, -11, 14, 10); oval(g, '#549a4b', 13, -14, 9, 6); for (let i = 0; i < 9; i++) oval(g, i % 3 ? '#d6263f' : '#f05468', 6 + rnd(i) * 21, -5 - rnd(i + 9) * 13, 2, 2); },
+};
+export function art(k, stage = 0) {
+  const key = k === 'castle' ? 'castle' + stage : k, n = (BUILD[k]?.s || 1) * T;
+  if (k === 'wall') return sprite('wall', 32, 60, 8, g => wall(g, true, true, false));
+  return sprite(key, n, k === 'castle' ? 215 : 100, 12, ART[key]);
+}
+function wall(g, w, e, s) { const x = w ? 0 : 5, x2 = e ? 32 : 27; if (!s) shade(g, 16, -1, 17, 4); box(g, x, -48, x2 - x, 32, '#c2bdae'); box(g, x, -48, x2 - x, 4, C.stoneD); if (!s) { box(g, x, -16, x2 - x, 16, C.stone); stones(g, x, -15, x2 - x, 14, 3); battlement(g, x, -16, x2 - x, 3); } else { box(g, x, -48, 4, 32, C.stone); box(g, x2 - 4, -48, 4, 32, C.stoneD); } }
+
+function terrain(s) { // painted once per map
+  const c = document.createElement('canvas'); c.width = W * T; c.height = H * T; const g = c.getContext('2d');
+  box(g, 0, 0, c.width, c.height, '#8fae55');
+  for (let i = 0; i < 420; i++) { const x = rnd(i + s.seed) * c.width, y = rnd(i + 999 + s.seed) * c.height, r = 20 + rnd(i + 5) * 70; oval(g, ['rgba(164,190,98,.25)', 'rgba(110,146,66,.24)', 'rgba(190,196,104,.18)'][i % 3], x, y, r, r * .7); }
+  const m = W / 2 * T; for (let i = 0; i < 60; i++) oval(g, 'rgba(186,160,104,.1)', m + (rnd(i) - .5) * 190, m + (rnd(i + 60) - .5) * 180, 30 + rnd(i + 7) * 30, 24 + rnd(i + 8) * 22);
+  for (let i = 0; i < 2600; i++) { const x = rnd(i * 3.1) * c.width, y = rnd(i * 7.7) * c.height; g.fillStyle = i % 9 ? 'rgba(84,118,50,.5)' : ['#f3efe0', '#f2d45c', '#e58fa0'][i % 3]; if (i % 9) { g.fillRect(x, y, 1.4, 4); g.fillRect(x + 2.5, y + 1, 1.4, 3); } else g.fillRect(x, y, 2.4, 2.4); }
+  const w = Object.keys(s.water).map(Number);
+  for (const [r, f] of [[27, '#d9c98d'], [22, '#4f9fb0'], [16, '#3b87a3']]) for (const k of w) oval(g, f, (k % W + .5) * T, (Math.floor(k / W) + .5) * T, r, r);
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5; for (const k of w) if (k % 3 === 0) { const x = (k % W + .3) * T, y = (Math.floor(k / W) + .5) * T; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 5, y - 3, x + 10, y); g.stroke(); }
+  return c;
+}
+let ground, groundFor, glow;
+function light(g, x, y, r, a) {
+  if (!glow) { glow = document.createElement('canvas'); glow.width = glow.height = 128; const q = glow.getContext('2d'), f = q.createRadialGradient(64, 64, 0, 64, 64, 64); f.addColorStop(0, 'rgba(255,190,90,1)'); f.addColorStop(.4, 'rgba(255,150,60,.4)'); f.addColorStop(1, 'rgba(255,120,40,0)'); q.fillStyle = f; q.fillRect(0, 0, 128, 128); }
+  g.globalAlpha = a; g.drawImage(glow, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1;
+}
+const TUNIC = { berry: '#c65a86', farm: '#e0b13c', tree: '#4f8f5b', rock: '#8f95a8', ore: '#e39a2d' };
+function person(g, u, t, sel) {
+  const x = u.x * T, y = u.y * T, foe = UNIT[u.k].foe, z = u.k === 'brute' ? 1.5 : 1.05, moving = u.path.length > 0, ph = t * 11 + u.id;
+  shade(g, x, y, 8 * z, 3.6 * z);
+  if (sel) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, 11 * z, 5.6 * z, 0, 0, 7); g.stroke(); }
+  g.save(); g.translate(x, y - (moving ? Math.abs(Math.sin(ph)) * 1.8 : 0)); g.scale(u.dir * z, z);
+  const leg = moving ? Math.sin(ph) * 2.6 : 0; box(g, -3.4 + leg, -5, 2.8, 5, C.dark); box(g, .8 - leg, -5, 2.8, 5, C.dark);
+  const coat = foe ? '#54303f' : u.k === 'spearman' ? '#2f5fb0' : u.k === 'archer' ? '#2b7f74' : TUNIC[u.kind] || '#b98d5b';
+  poly(g, coat, -5.4, -4, -4, -14, 4, -14, 5.4, -4); box(g, -4.9, -8, 9.8, 1.6, 'rgba(0,0,0,.35)');
+  oval(g, '#f0c49b', 0, -17, 3.9, 4);
+  if (foe) { poly(g, '#2d1b26', -4.6, -16, -4, -22, 0, -23, 4, -22, 4.6, -16, 2, -18, -3, -18); poly(g, '#e9e2cf', -4, -20, -8, -24, -5, -22); poly(g, '#e9e2cf', 4, -20, 8, -24, 5, -22); }
+  else if (u.k === 'spearman') { g.fillStyle = '#c7ccd8'; g.beginPath(); g.arc(0, -17.6, 4.7, Math.PI, 0); g.fill(); poly(g, C.flag, -1, -22, -7, -26, 1, -24); }
+  else if (u.k === 'archer') poly(g, '#1f6057', -5, -16, -1, -23, 5, -17); else { g.fillStyle = '#e8c877'; g.beginPath(); g.ellipse(0, -19, 6.4, 1.8, 0, 0, 7); g.fill(); g.beginPath(); g.arc(0, -19, 3.6, Math.PI, 0); g.fill(); }
+  g.save(); g.translate(4, -10); g.rotate(u.busy ? -.9 + Math.sin(t * 9 + u.id) * .8 : u.k === 'spearman' ? 0 : .25);
+  if (foe) { box(g, -.9, -12, 1.9, 17, C.woodD); poly(g, '#c9ccd6', 0, -13, 7, -15, 8, -6, 0, -8); }
+  else if (u.k === 'spearman') { box(g, -.8, -19, 1.6, 27, C.wood); poly(g, '#e7eaf2', -2.6, -18, 0, -26, 2.6, -18); }
+  else if (u.k === 'archer') { g.strokeStyle = C.wood; g.lineWidth = 1.7; g.beginPath(); g.arc(-3, 0, 9, -1.2, 1.2); g.stroke(); }
+  else if (u.busy) { box(g, -.8, -11, 1.6, 14, C.wood); if (u.kind !== 'berry') poly(g, '#c9ccd6', -4, -12, 4.5, -11, 4.5, -8, -2, -9.5); }
+  g.restore();
+  if (u.n > 0 && !u.busy && !foe) { const c = { wood: C.wood, stone: '#b5b6bd', gold: '#ffd23f', food: '#d6263f' }[u.load]; oval(g, C.woodD, -5, -12, 4.4, 4.2); oval(g, c, -5, -14, 3.6, 2.6); }
+  g.restore();
+}
+function bar(g, x, y, w, f, c) { box(g, x - w / 2 - 1, y - 1, w + 2, 6, 'rgba(20,22,34,.8)'); box(g, x - w / 2, y, w * Math.max(0, f), 4, c || (f > .6 ? '#8fd35a' : f > .3 ? '#ffc53d' : '#ff5d47')); }
+
+export function darkness(g) { const c = g.clock; return c < DUSK - 6 ? (g.day > 1 && c < 5 ? 1 - c / 5 : 0) : Math.min(1, (c - DUSK + 6) / 10); }
+
+// view: {x,y,z} centre in tiles and zoom. ui: selection, ghost, effects
+export function draw(ctx, w, h, dpr, game, view, ui, t) {
+  const s = game.s, g = ctx, z = view.z * dpr;
+  g.setTransform(1, 0, 0, 1, 0, 0); box(g, 0, 0, w * dpr, h * dpr, '#577338');
+  if (groundFor !== s.seed + ':' + Object.keys(s.water).length) { ground = terrain(s); groundFor = s.seed + ':' + Object.keys(s.water).length; }
+  g.setTransform(z, 0, 0, z, w * dpr / 2 - view.x * T * z, h * dpr / 2 - view.y * T * z);
+  g.drawImage(ground, 0, 0);
+  const vx = w / view.z / 2 / T + 2, vy = h / view.z / 2 / T, seen = (x, y) => Math.abs(x - view.x) < vx + 2 && y > view.y - vy - 2 && y < view.y + vy + 7;
+  const put = (sp, x, y, a = 1) => { g.globalAlpha = a; g.drawImage(sp.c, x * T - 12, y * T - sp.up, sp.w, sp.h); g.globalAlpha = 1; };
+  const list = [];
+  for (const k in s.nodes) { const x = k % W, y = Math.floor(k / W); if (seen(x, y)) list.push([y + 1, 0, s.nodes[k], x, y, k]); }
+  for (const b of s.blds) if (seen(b.x + size(b) / 2, b.y + size(b))) list.push([b.k === 'farm' ? b.y : b.y + size(b) - .1, 1, b]);
+  for (const u of s.units) if (seen(u.x, u.y)) list.push([u.y, 2, u]);
+  list.sort((a, b) => a[0] - b[0]);
+  for (const [, kind, o, x, y, k] of list) {
+    if (kind === 0) {
+      const sp = o.k === 'tree' ? sprite('tree' + o.v, 32, 60, 12, ART['tree' + o.v]) : art(o.k), jig = ui.hot?.[k] ? Math.sin(t * 40) * .02 : 0;
+      if (ui.node == k) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.ellipse((x + .5) * T, (y + .9) * T, 18, 8, 0, 0, 7); g.stroke(); }
+      put(sp, x + jig + (o.k === 'tree' ? (rnd(+k) - .5) * .25 : 0), y + 1);
+    } else if (kind === 1) {
+      const n = size(o), px = o.x * T, py = (o.y + n) * T;
+      if (ui.bld === o.id) { g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.strokeRect(px - 3, py - n * T - 3, n * T + 6, n * T + 6); }
+      let sp;
+      if (o.k === 'wall') { const a = (dx, dy) => { const q = game.occ[(o.y + dy) * W + o.x + dx]; return q && ['wall', 'tower'].includes(game.byId.get(q)?.k); }, e = [a(-1, 0), a(1, 0), a(0, 1)].map(Boolean); sp = sprite('wall' + e, 32, 60, 8, q => wall(q, ...e)); } else sp = art(o.k, s.stage);
+      if (o.done < 1) {
+        box(g, px + 2, py - n * T + 2, n * T - 4, n * T - 4, 'rgba(150,118,72,.75)'); const show = Math.max(0, sp.up * .85 * o.done), sh = (show + 12);
+        g.drawImage(sp.c, 0, (sp.up - show) * Q, sp.w * Q, sh * Q, px - 12, py - show, sp.w, sh); scaffold(g, px, py, n * T, Math.min(60, n * 22)); bar(g, px + n * T / 2, py + 4, n * T * .7, o.done, '#ffd23f');
+      } else {
+        put(sp, o.x, o.y + n);
+        if (o.k === 'castle' && s.up) { scaffold(g, px - 4, py, n * T + 8, 58 + s.stage * 10); }
+        if (o.hp < o.max * .5) for (let i = 0; i < n; i++) { const f = (t * .7 + i * .37) % 1; g.globalAlpha = .5 * (1 - f); oval(g, '#3b3840', px + (i + .5) * T + Math.sin(t + i) * 4, py - 30 - f * 46, 5 + f * 9, 5 + f * 9); g.globalAlpha = 1; }
+        if (o.hp < o.max || ui.bld === o.id) bar(g, px + n * T / 2, py + 4, n * T * .7, o.hp / o.max);
+      }
+    } else { person(g, o, t, ui.sel.has(o.id)); const m = UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - (o.k === 'brute' ? 42 : 32), 18, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); }
+  }
+  const dk = darkness(game);
+  if (dk > 0) {
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'multiply'; g.globalAlpha = dk; box(g, 0, 0, w * dpr, h * dpr, '#5a68b4'); g.restore();
+    g.globalCompositeOperation = 'lighter';
+    for (const b of s.blds) if (b.done >= 1 && !['farm', 'wall', 'store'].includes(b.k)) { const c = mid(b), f = .9 + Math.sin(t * 7 + b.id) * .06; light(g, c.x * T, c.y * T - (b.k === 'tower' ? 40 : 14), (b.k === 'castle' ? 170 : b.k === 'tower' ? 90 : 62) * f, dk * (b.k === 'castle' ? .42 : .3)); }
+    g.globalCompositeOperation = 'source-over';
+  }
+  for (const e of ui.fx) { // short-lived effects
+    const f = (t - e.t) / e.d; if (f < 0 || f > 1) continue;
+    if (e.type === 'arrow') { const x = e.x + (e.tx - e.x) * f, y = e.y + (e.ty - e.y) * f - Math.sin(f * 3.14) * .5, a = Math.atan2(e.ty - e.y - Math.cos(f * 3.14) * 1.5, e.tx - e.x); g.save(); g.translate(x * T, y * T); g.rotate(a); box(g, -7, -.8, 14, 1.7, '#f6ead0'); poly(g, C.dark, 7, -2.4, 11, 0, 7, 2.4); g.restore(); }
+    else if (e.type === 'text') { g.globalAlpha = 1 - f * f; g.font = '700 14px "Alegreya Sans",sans-serif'; g.textAlign = 'center'; g.lineWidth = 3.5; g.strokeStyle = 'rgba(20,24,40,.85)'; g.strokeText(e.text, e.x * T, e.y * T - 26 - f * 22); g.fillStyle = e.c; g.fillText(e.text, e.x * T, e.y * T - 26 - f * 22); g.globalAlpha = 1; }
+    else if (e.type === 'puff') { g.globalAlpha = .7 * (1 - f); for (let i = 0; i < e.n; i++) { const a = i / e.n * 6.28 + e.t, r = e.r * f; oval(g, e.c, (e.x + Math.cos(a) * r) * T, (e.y + Math.sin(a) * r * .6 - f * .4) * T, 5 * (1 - f) + 2, 5 * (1 - f) + 2); } g.globalAlpha = 1; }
+    else if (e.type === 'ring') { g.globalAlpha = 1 - f; g.strokeStyle = e.c; g.lineWidth = 2.5; g.beginPath(); g.ellipse(e.x * T, e.y * T, 6 + 14 * f, 3 + 7 * f, 0, 0, 7); g.stroke(); g.globalAlpha = 1; }
+  }
+  const p = ui.ghost;
+  if (p) {
+    const n = BUILD[p.k].s, ok = game.fits(p.k, p.x, p.y);
+    g.fillStyle = ok ? 'rgba(255,255,255,.35)' : 'rgba(226,50,40,.5)'; g.fillRect(p.x * T, p.y * T, n * T, n * T); put(art(p.k), p.x, p.y + n, .75);
+    g.strokeStyle = ok ? '#fff' : '#ff5d47'; g.lineWidth = 2; g.strokeRect(p.x * T, p.y * T, n * T, n * T);
+    if (p.k === 'tower') { g.setLineDash([6, 6]); g.beginPath(); g.arc((p.x + .5) * T, (p.y + .5) * T, 6.5 * T, 0, 7); g.stroke(); g.setLineDash([]); }
+  }
+  const r = ui.bld && game.byId.get(ui.bld); if (r?.rally != null) flag(g, (r.rally % W + .5) * T, (Math.floor(r.rally / W) + .8) * T, 30, 1.4);
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (ui.box) { const b = ui.box; g.fillStyle = 'rgba(255,255,255,.16)'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.fillRect(b.x, b.y, b.w, b.h); g.strokeRect(b.x, b.y, b.w, b.h); }
+}
+function scaffold(g, x, y, w, h) { g.strokeStyle = '#8a5d34'; g.lineWidth = 2.4; g.beginPath(); for (let i = 0; i <= 3; i++) { g.moveTo(x + w * i / 3, y); g.lineTo(x + w * i / 3, y - h); } for (let j = 1; j <= 2; j++) { g.moveTo(x, y - h * j / 2); g.lineTo(x + w, y - h * j / 2); } g.moveTo(x, y); g.lineTo(x + w / 3, y - h / 2); g.moveTo(x + w, y); g.lineTo(x + w * 2 / 3, y - h / 2); g.stroke(); }
+
+export function minimap(g, n, game, view, vw, vh) {
+  const s = game.s, k = n / W, dot = (x, y, r, c) => { g.fillStyle = c; g.fillRect(x * k - (r - 1) * k / 2, y * k - (r - 1) * k / 2, r * k, r * k); };
+  box(g, 0, 0, n, n, '#8fae55');
+  for (const q in s.water) dot(q % W, Math.floor(q / W), 1.3, '#4f9fb0');
+  for (const q in s.nodes) dot(q % W, Math.floor(q / W), 1.1, { tree: '#2c6650', rock: '#d3d4da', ore: '#ffd23f', berry: '#d6263f' }[s.nodes[q].k]);
+  for (const b of s.blds) { g.fillStyle = b.k === 'castle' ? '#fff' : '#2c4570'; g.fillRect(b.x * k, b.y * k, size(b) * k, size(b) * k); }
+  for (const u of s.units) dot(u.x, u.y, UNIT[u.k].foe ? 2.6 : 1.4, UNIT[u.k].foe ? '#ff2d1a' : '#fff');
+  const ww = vw / view.z / T, wh = vh / view.z / T; g.strokeStyle = '#fff'; g.lineWidth = n / 80; g.strokeRect((view.x - ww / 2) * k, (view.y - wh / 2) * k, ww * k, wh * k);
+}

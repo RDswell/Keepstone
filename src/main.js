@@ -1,0 +1,253 @@
+// Input, panels, saving and the frame loop.
+import { Game, BUILD, UNIT, STAGES, W, H, size, mid } from './sim.js';
+import { draw, minimap, art, T } from './draw.js';
+
+const $ = i => document.getElementById(i), cv = $('map'), ctx = cv.getContext('2d'), mini = $('mini').getContext('2d');
+const KEY = 'keepstone-1', coarse = matchMedia('(pointer:coarse)').matches;
+const HUE = { food: '#ff7d92', wood: '#d59a5e', stone: '#d5d8e2', gold: '#ffd23f', people: '#fff' };
+const SHAPE = { food: '<circle cx="7" cy="14" r="4.5"/><circle cx="14" cy="13" r="4.5"/><path d="M7 10q3-7 9-7-5 2-3 6" fill="none" stroke="#7fc36a" stroke-width="2"/>', wood: '<rect x="2" y="11" width="16" height="6" rx="3"/><rect x="4" y="4" width="13" height="6" rx="3"/>', stone: '<path d="M2 17 5 7l7-4 6 7v7z"/>', gold: '<ellipse cx="10" cy="14" rx="7.5" ry="3.5"/><ellipse cx="10" cy="9" rx="7.5" ry="3.5" stroke="#8a6200"/>', people: '<circle cx="10" cy="6" r="4"/><path d="M3 18q0-7 7-7t7 7z"/>' };
+const icon = k => `<svg class="i" viewBox="0 0 20 20" fill="${HUE[k]}" role="img" aria-label="${k}">${SHAPE[k]}</svg>`;
+const cost = c => `<span class="cost">${Object.entries(c).map(([k, n]) => `<span class="${game.s.res[k] < n ? 'short' : ''}">${icon(k)}${n}</span>`).join('')}</span>`;
+
+let game, view = { x: W / 2, y: H / 2, z: 1 }, playing = false, paused = false, speed = 1, vw = 0, vh = 0, time = 0, last = 0;
+const ui = { sel: new Set(), bld: 0, node: null, ghost: null, box: null, fx: [], hot: {}, menu: false, grouping: false };
+
+// ---- goals double as the tutorial
+const GOALS = [
+  [() => 'Send your 4 villagers to berries and trees', 'Tap a bush or a tree, then Send', g => g.s.units.filter(u => u.k === 'villager' && u.kind).length >= 4],
+  [() => 'Build a house', 'Open Build. More room means more villagers', g => has(g, 'house')],
+  [g => `Grow to 9 villagers (${count(g)})`, 'Tap your camp to train them', g => count(g) >= 9],
+  [() => 'Build a farm', 'Berries run out, farms never do', g => has(g, 'farm')],
+  [() => 'Build a tower', 'The first raid comes on the second night', g => has(g, 'tower')],
+  [() => 'Raise the timber hall', 'Tap your camp to see the cost', g => g.s.stage >= 1],
+  [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'You need a barracks first', g => g.people.length - count(g) >= 4],
+  [() => 'Raise the stone keep', 'A storehouse next to rock speeds up stone', g => g.s.stage >= 2],
+  [() => 'Raise the castle', 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
+  [() => 'Survive the siege', 'They come from every side', () => false],
+];
+const has = (g, k) => g.s.blds.some(b => b.k === k && b.done >= 1), count = g => g.s.units.filter(u => u.k === 'villager').length;
+
+// ---- saving
+const save = () => { if (playing && !game.s.over) try { localStorage.setItem(KEY, JSON.stringify(game.s)); } catch { /* private mode: play without saves */ } };
+const wipe = () => { try { localStorage.removeItem(KEY); } catch { /* nothing to remove */ } };
+const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s?.v === 1 && !s.over ? s : null; } catch { return null; } };
+setInterval(save, 5000); addEventListener('visibilitychange', () => document.hidden && save());
+
+// ---- screens
+function demo() { // the title screen shows a finished castle at work
+  game = new Game(4); const s = game.s; s.res = { food: 999, wood: 9999, stone: 9999, gold: 999 }; s.stage = 3; s.t = 30;
+  for (const [k, x, y] of [['tower', 19, 20], ['tower', 32, 20], ['tower', 19, 32], ['tower', 32, 32], ['house', 20, 24], ['house', 30, 27], ['farm', 23, 30], ['farm', 27, 30], ['barracks', 30, 22]]) { const b = game.place(k, x, y, []); if (b) { b.done = 1; b.hp = b.max; } }
+  for (const y of [20, 32]) for (let x = 20; x < 32; x++) { const b = game.place('wall', x, y, []); if (b) { b.done = 1; b.hp = b.max; } }
+  for (let i = 0; i < 6; i++) game.addUnit('villager', 24 + i, 29); game.addUnit('spearman', 25, 33.6); game.addUnit('spearman', 27, 33.6); game.index();
+  s.units.forEach((u, i) => { u.do = 'idle'; u.back = null; if (u.k !== 'villager') return; const f = s.blds.filter(b => b.k === 'farm')[i]; if (f) return game.farm(u, f); u.kind = ['tree', 'rock', 'tree', 'ore'][i % 4]; const n = game.nearNode(u.kind, W / 2, H / 2, u, null, 20); if (n) game.toNode(u, n.key); });
+  view = { x: W / 2, y: H / 2 - .3, z: Math.max(.75, Math.min(1.5, vw / 480)) };
+}
+function start(saved) {
+  game = saved ? new Game(0, saved) : new Game(Math.floor(Math.random() * 1e6));
+  Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false }); ui.sel.clear();
+  view = { x: W / 2, y: H / 2, z: vw < 700 ? 1 : 1.35 }; playing = true; paused = false; $('title').hidden = true; chrome(true); refresh(); save();
+}
+function chrome(on) { for (const i of ['top', 'info', 'side', 'dock']) $(i).hidden = !on; }
+function title(head, text) {
+  playing = false; chrome(false); $('title').hidden = false; $('tHead').textContent = head; $('tText').textContent = text; $('tOld').hidden = !load(); $('tHelp').hidden = head !== 'Keepstone';
+}
+$('tGo').onclick = () => start(); $('tOld').onclick = () => start(load());
+
+// ---- messages
+let toastEnd = 0;
+function toast(text, bad) { const e = $('toast'); e.hidden = true; e.offsetWidth; e.textContent = text; e.className = bad ? 'bad' : ''; e.hidden = false; toastEnd = performance.now() + (bad ? 5000 : 3000); }
+const SIDES = ['north', 'east', 'south', 'west'];
+function listen() {
+  ui.hot = {};
+  for (const e of game.events.splice(0)) {
+    const fx = o => ui.fx.push({ t: time, d: .8, ...o });
+    if (e.type === 'arrow') fx({ ...e, d: .28 });
+    else if (e.type === 'gain') fx({ type: 'text', x: e.x, y: e.y, text: '+' + e.n, c: HUE[e.r], d: 1.1 });
+    else if (e.type === 'hit') fx({ type: 'puff', x: e.x, y: e.y - .3, n: 4, r: .4, c: '#fff1c4', d: .25 });
+    else if (e.type === 'smash') fx({ type: 'puff', x: e.x, y: e.y, n: 6, r: .7, c: '#cfc6b0', d: .45 });
+    else if (e.type === 'dead') fx({ type: 'puff', x: e.x, y: e.y - .2, n: 8, r: .8, c: e.foe ? '#54303f' : '#f3efe0', d: .7 });
+    else if (e.type === 'ruin') { fx({ type: 'puff', x: e.x, y: e.y, n: 16, r: 2, c: '#8d8576', d: 1.1 }); if (playing) toast(`${BUILD[e.k].name} destroyed`, 1); }
+    else if (e.type === 'built' || e.type === 'born') fx({ type: 'puff', x: e.x, y: e.y, n: 9, r: 1.2, c: '#fff6cf', d: .6 });
+    if (!playing) continue;
+    if (e.type === 'built' && e.k !== 'wall') toast(`${BUILD[e.k].name} finished`);
+    if (e.type === 'raid') toast(`Raiders from the ${SIDES[e.side]}!`, 1);
+    if (e.type === 'siege') toast('The siege has begun, on every side!', 1);
+    if (e.type === 'stage') { toast(e.stage === 3 ? 'The castle stands! The siege is coming' : `${STAGES[e.stage].name} finished`); fx({ type: 'puff', x: W / 2, y: H / 2, n: 24, r: 4, c: '#fff6cf', d: 1.4 }); }
+    if (e.type === 'idle') toast({ berry: 'No berries left nearby. Build a farm', tree: 'No trees left nearby', rock: 'No rock left nearby', ore: 'No gold left nearby' }[e.kind]);
+    if (e.type === 'won' || e.type === 'lost') { const m = Math.round(game.s.t / 60), s = game.s; wipe(); setTimeout(() => e.type === 'won' ? title('Victory', `Your castle stands after ${s.raids} raids and a siege. ${m} minutes, ${s.killed} raiders beaten.`) : title('Fallen', `Your ${STAGES[s.stage].name.toLowerCase()} fell on day ${game.day}. Towers near the edge of town buy you time.`), 1600); }
+    if (e.type !== 'arrow' && e.type !== 'hit' && e.type !== 'smash') dirty = true;
+  }
+  ui.fx = ui.fx.filter(e => time - e.t < e.d);
+}
+
+// ---- panels
+let dirty = true;
+const selected = () => [...ui.sel].map(i => game.byId.get(i)).filter(u => u && u.hp > 0 && 'do' in u);
+const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.menu = false; ui.ghost = null; dirty = true; };
+const pick = us => { clear(); us.forEach(u => ui.sel.add(u.id)); };
+const head = t => `<header><h2>${t}</h2><button data-a="close" aria-label="Close">✕</button></header>`;
+const trainBtn = (b, k) => `<button class="card" data-a="train" data-k="${k}"><span>Train ${UNIT[k].name.toLowerCase()}</span>${cost(UNIT[k].cost)}</button>`;
+const queue = b => b.q.length ? `<div class="track"><i id="qbar"></i></div><p>Training ${UNIT[b.q[0]].name.toLowerCase()}${b.q.length > 1 ? `, ${b.q.length - 1} waiting` : ''}</p>` : '';
+function panel() {
+  const p = $('panel'), s = game.s, us = selected(), b = ui.bld && game.byId.get(ui.bld), n = ui.node != null && s.nodes[ui.node]; let h = '';
+  if (ui.ghost) {
+    const d = BUILD[ui.ghost.k];
+    h = head(d.name) + `<p>${d.info}. ${ui.ghost.k === 'wall' ? '' : coarse ? 'Tap the map to move it.' : 'Click the map to place it.'}</p>` + (coarse && ui.ghost.k !== 'wall' ? `<button class="go" style="width:100%" data-a="place">Build here ${cost(d.cost)}</button>` : cost(d.cost));
+  } else if (ui.menu) h = head('Build') + `<div class="cards">${Object.keys(BUILD).filter(k => k !== 'castle').map(k => `<button class="card" data-a="ghost" data-k="${k}"><canvas width="128" height="116" data-art="${k}"></canvas><span>${BUILD[k].name}</span>${cost(BUILD[k].cost)}</button>`).join('')}</div>`;
+  else if (us.length) {
+    const by = {}; us.forEach(u => by[u.k] = (by[u.k] || 0) + 1);
+    const t = Object.entries(by).map(([k, c]) => `${c} ${c > 1 ? { villager: 'villagers', spearman: 'spearmen', archer: 'archers' }[k] : UNIT[k].name.toLowerCase()}`).join(', ');
+    h = head(t) + `<p style="margin:0">${coarse ? 'Tap' : 'Right-click'} ${by.villager ? 'a resource to gather, a building to work on it, or the ground to walk' : 'a raider to attack, or the ground to stand guard there'}.</p>`;
+  } else if (b) {
+    h = head(b.k === 'castle' ? STAGES[s.stage].name : BUILD[b.k].name);
+    if (b.k === 'castle') {
+      h += queue(b); const nx = STAGES[s.stage + 1];
+      if (s.up) h += `<p>Raising the ${nx.name.toLowerCase()}</p><div class="track"><i id="ubar"></i></div>`;
+      h += `<div class="row">${trainBtn(b, 'villager')}${nx && !s.up ? `<button class="card go" data-a="raise"><span>Raise ${nx.name.toLowerCase()}</span>${cost(nx.cost).replace(/#d5d8e2/g, '#7c8194').replace(/#ffd23f/g, '#a87400').replace(/#ff7d92/g, '#c42847').replace(/#d59a5e/g, '#8a5526')}</button>` : ''}</div>`;
+      h += `<p style="margin:10px 0 0">${nx && !s.up ? nx.info + '. ' : ''}${b.rally != null ? `New villagers go to ${({ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'berries' })[b.rallyKind]}.` : `${coarse ? 'Tap' : 'Right-click'} a tree or rock now to send new villagers there.`}</p>`;
+    } else {
+      if (b.done < 1) h += '<p>Under construction.</p>'; else if (b.k === 'barracks') h += queue(b) + `<div class="row" style="margin-bottom:8px">${trainBtn(b, 'spearman')}${trainBtn(b, 'archer')}</div>`; else h += `<p>${BUILD[b.k].info}.${b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? ' Nobody works here yet.' : ''}</p>`;
+      h += `<div class="row">${b.done < 1 || b.hp < b.max ? `<button data-a="help">${b.done < 1 ? 'Send a builder' : 'Repair'}</button>` : b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? '<button class="go" data-a="help">Send a villager</button>' : ''}<button data-a="raze">${b.done < 1 ? 'Cancel' : 'Tear down'}</button></div>`;
+    }
+  } else if (n) {
+    h = head({ tree: 'Tree', rock: 'Rock', ore: 'Gold ore', berry: 'Berry bush' }[n.k]) + `<p>${n.a} left. Gives ${{ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'food' }[n.k]}.</p><div class="row"><button class="go" data-a="send" data-n="1">Send 1 villager</button><button class="go" data-a="send" data-n="2">Send 2</button></div>`;
+  }
+  p.hidden = !h; p.innerHTML = h;
+  for (const c of p.querySelectorAll('[data-art]')) { const a = art(c.dataset.art), g = c.getContext('2d'), k = Math.min(118 / a.w, 112 / (size({ k: c.dataset.art }) * 32 * .62 + 62)); g.imageSmoothingQuality = 'high'; g.drawImage(a.c, 64 - a.w * k / 2, 108 - a.up * k, a.w * k, a.h * k); }
+}
+let sig = '';
+function refresh() {
+  const s = game.s, idle = game.idle.length, army = game.people.length - count(game);
+  $('res').innerHTML = ['food', 'wood', 'stone', 'gold'].map(k => `<span>${icon(k)}${Math.floor(s.res[k])}</span>`).join('') + `<span class="${game.people.length + game.queued >= game.room ? 'short' : ''}">${icon('people')}${game.people.length}/${game.room}</span>`;
+  const foes = game.foes.length, left = Math.ceil(game.nextRaid), mm = n => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+  $('clock').innerHTML = `<b>Day ${game.day}</b> ` + (foes ? `${foes} raider${foes > 1 ? 's' : ''} attacking` : s.siege ? `Siege in ${Math.ceil(s.siege.in)}` : `Raid from ${SIDES[s.side]} in ${mm(left)}`);
+  $('clock').className = foes || s.siege || left <= 15 ? 'warn' : '';
+  s.goal ??= 0; while (s.goal < GOALS.length - 1 && GOALS[s.goal][2](game)) s.goal++;
+  $('goal').innerHTML = `${GOALS[s.goal][0](game)}<small>${GOALS[s.goal][1]}</small>`;
+  $('bIdle').textContent = idle ? `Idle ${idle}` : 'Idle'; $('bIdle').disabled = !idle; $('bIdle').className = idle ? 'call' : '';
+  $('bArmy').textContent = army ? `Army ${army}` : 'Army'; $('bArmy').disabled = !army; $('bBox').className = ui.grouping ? 'on' : ''; $('bBuild').className = ui.menu || ui.ghost ? 'on' : '';
+  if (performance.now() > toastEnd) $('toast').hidden = true;
+  // Rebuild the panel only when something it shows has changed, so taps never land on a vanishing button
+  const b = ui.bld && game.byId.get(ui.bld), costs = b?.k === 'castle' ? [UNIT.villager.cost, STAGES[s.stage + 1]?.cost] : b?.k === 'barracks' ? [UNIT.spearman.cost, UNIT.archer.cost] : ui.ghost ? [BUILD[ui.ghost.k].cost] : ui.menu ? Object.values(BUILD).map(d => d.cost) : [];
+  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, b.w && game.byId.has(b.w)], ui.node, s.nodes[ui.node]?.a, s.stage, !!s.up, costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
+  if (dirty || now !== sig) { sig = now; dirty = false; if (ui.bld && !b) ui.bld = 0; if (ui.node != null && !s.nodes[ui.node]) ui.node = null; panel(); }
+  if ($('qbar') && b?.q?.length) $('qbar').style.width = b.qt / UNIT[b.q[0]].time * 100 + '%'; if ($('ubar') && s.up) $('ubar').style.width = s.up.p * 100 + '%';
+}
+const lack = c => { const k = Object.keys(c).find(k => game.s.res[k] < c[k]); return `Not enough ${k}`; };
+const hands = (p, n) => { const v = game.s.units.filter(u => u.k === 'villager' && u.do !== 'build'), near = (a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y); const f = v.filter(u => u.do === 'idle').sort(near); return (f.length ? f : v.sort(near)).slice(0, n); };
+$('panel').onclick = e => {
+  const d = e.target.closest('[data-a]')?.dataset; if (!d) return; const b = game.byId.get(ui.bld);
+  if (d.a === 'close') clear();
+  if (d.a === 'ghost') { if (!game.can(BUILD[d.k].cost)) return toast(lack(BUILD[d.k].cost), 1); const keep = selected(); clear(); keep.forEach(u => u.k === 'villager' && ui.sel.add(u.id)); ui.ghost = { k: d.k, ...free(d.k) }; }
+  if (d.a === 'place') place();
+  if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? 'No room. Build a house' : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
+  if (d.a === 'raise' && !game.raise()) toast(lack(STAGES[game.s.stage + 1].cost), 1);
+  if (d.a === 'raze') { game.demolish(b); ui.bld = 0; }
+  if (d.a === 'help') game.work(hands(mid(b), 1), b);
+  if (d.a === 'send') { const k = ui.node, us = hands({ x: k % W, y: k / W }, +d.n); if (!us.length) toast('No villagers free', 1); game.gather(us, k); ui.node = null; }
+  dirty = true; refresh();
+};
+function free(k) { // first open spot near the middle of the screen
+  const n = BUILD[k].s, cx = Math.round(view.x - n / 2), cy = Math.round(view.y - n / 2);
+  for (let r = 0; r < 12; r++) for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (Math.max(Math.abs(x), Math.abs(y)) === r && game.fits(k, cx + x, cy + y)) return { x: cx + x, y: cy + y };
+  return { x: cx, y: cy };
+}
+function place() {
+  const p = ui.ghost, d = BUILD[p.k]; if (!game.can(d.cost)) { toast(lack(d.cost), 1); return false; } if (!game.fits(p.k, p.x, p.y)) { if (p.k !== 'wall') toast('Something is in the way', 1); return false; }
+  game.place(p.k, p.x, p.y, selected()); if (p.k !== 'wall') { ui.ghost = null; ui.sel.clear(); } dirty = true; return true;
+}
+$('bBuild').onclick = () => { const was = ui.menu || ui.ghost, keep = [...ui.sel]; clear(); keep.forEach(i => ui.sel.add(i)); ui.menu = !was; refresh(); };
+$('bIdle').onclick = () => { const us = game.idle; if (us.length) { pick(us); view.x = us[0].x; view.y = us[0].y + 1; } refresh(); };
+$('bArmy').onclick = () => { pick(game.people.filter(u => u.k !== 'villager')); refresh(); };
+$('bBox').onclick = () => { ui.grouping = !ui.grouping; ui.ghost = null; ui.menu = false; if (ui.grouping) toast('Drag a box around your people'); dirty = true; refresh(); };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? '▶' : '❚❚'; $('pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause'); if (paused) toast('Paused. You can still give orders'); };
+$('speed').onclick = () => { speed = speed % 3 + 1; $('speed').textContent = speed + '×'; };
+
+// ---- choosing and commanding
+const world = (x, y) => ({ x: view.x + (x - vw / 2) / view.z / T, y: view.y + (y - vh / 2) / view.z / T });
+function under(x, y, touch) {
+  const p = world(x, y), r = (touch ? 24 : 15) / view.z / T; let unit = null, bd = Math.max(r, .5);
+  for (const u of game.s.units) { const d = Math.hypot(u.x - p.x, u.y - .35 - p.y); if (d < bd) { bd = d; unit = u; } }
+  const tx = Math.floor(p.x), ty = Math.floor(p.y), at = (dx, dy) => (ty + dy) * W + tx + dx; let node = null, bld = null;
+  const inside = dy => tx >= 0 && tx < W && ty + dy >= 0 && ty + dy < H;
+  if (inside(0)) { if (game.s.nodes[at(0, 0)]) node = at(0, 0); if (game.occ[at(0, 0)]) bld = game.byId.get(game.occ[at(0, 0)]); }
+  if (node == null && !bld) for (let dy = 1; dy < 4 && !bld && node == null; dy++) if (inside(dy)) { const o = game.byId.get(game.occ[at(0, dy)]), tall = o && { castle: 1 + game.s.stage, tower: 2, wall: 1 }[o.k]; if (o && dy <= (tall ?? (o.k === 'farm' ? 0 : 1))) bld = o; else if (dy === 1 && game.s.nodes[at(0, 1)]?.k === 'tree') node = at(0, 1); }
+  return { p, unit, node, bld };
+}
+const ring = (x, y, c = '#fff') => ui.fx.push({ type: 'ring', x, y, c, t: time, d: .5 });
+function command(h, touch) { // true when the tap was an order
+  const us = selected(), b0 = game.byId.get(ui.bld);
+  if (!us.length) { if (b0?.k === 'castle' && h.node != null) { game.setRally(b0, h.node); ring(h.node % W + .5, Math.floor(h.node / W) + .8, '#ffd23f'); return true; } return false; }
+  const foe = h.unit && UNIT[h.unit.k].foe ? h.unit : null, vil = us.some(u => u.k === 'villager');
+  if (foe) { game.attack(us, foe); ring(foe.x, foe.y, '#ff5d47'); return true; }
+  if (h.node != null && vil) { game.gather(us, h.node); ring(h.node % W + .5, Math.floor(h.node / W) + .8, '#ffd23f'); if (touch) clear(); return true; }
+  if (h.bld && vil && (h.bld.done < 1 || h.bld.hp < h.bld.max || h.bld.k === 'farm' || (us.some(u => u.n) && ['castle', 'store'].includes(h.bld.k)))) { game.work(us, h.bld); ring(mid(h.bld).x, mid(h.bld).y, '#ffd23f'); if (touch) clear(); return true; }
+  if (h.unit || h.bld) return false;
+  game.move(us, h.p.x, h.p.y); ring(h.p.x, h.p.y); return true;
+}
+let lastTap = { t: 0, id: 0 };
+function choose(h, add) {
+  const u = h.unit && !UNIT[h.unit.k].foe ? h.unit : null;
+  if (u) { const twice = lastTap.id === u.id && performance.now() - lastTap.t < 350; lastTap = { t: performance.now(), id: u.id }; if (twice) return pick(game.people.filter(o => o.k === u.k && Math.abs(o.x - view.x) < vw / view.z / T / 2 && Math.abs(o.y - view.y) < vh / view.z / T / 2)); if (add) { ui.bld = 0; ui.node = null; ui.sel.add(u.id); dirty = true; } else pick([u]); return; }
+  clear(); if (h.bld) ui.bld = h.bld.id; else if (h.node != null) ui.node = h.node;
+}
+
+// ---- pointers: one finger pans, two zoom. A mouse drags a box, and orders with the right button.
+const ptr = new Map(); let drag = null, pinch = null;
+const clampView = () => { view.z = Math.max(.55, Math.min(2.6, view.z)); view.x = Math.max(3, Math.min(W - 3, view.x)); view.y = Math.max(3, Math.min(H - 3, view.y)); };
+const ghostTo = (x, y) => { const p = world(x, y), n = BUILD[ui.ghost.k].s; ui.ghost.x = Math.round(p.x - n / 2); ui.ghost.y = Math.round(p.y - n / 2); };
+cv.onpointerdown = e => {
+  if (!playing) return; try { cv.setPointerCapture(e.pointerId); } catch { /* already released */ } ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z, w: world((a.x + b.x) / 2, (a.y + b.y) / 2) }; drag = null; ui.box = null; return; }
+  const mouse = e.pointerType === 'mouse', wall = ui.ghost?.k === 'wall';
+  drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, button: e.button, mouse, moved: false, mode: e.button === 1 ? 'pan' : wall && e.button === 0 ? 'wall' : ui.grouping || mouse && e.button === 0 && !ui.ghost ? 'box' : 'pan' };
+  if (drag.mode === 'wall') { ghostTo(e.clientX, e.clientY); place(); }
+};
+cv.onpointermove = e => {
+  if (!playing) return; if (ui.ghost && e.pointerType === 'mouse' && !ptr.size) ghostTo(e.clientX, e.clientY);
+  if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && ptr.size === 2) { const [a, b] = [...ptr.values()]; view.z = pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d; clampView(); view.x = pinch.w.x - ((a.x + b.x) / 2 - vw / 2) / view.z / T; view.y = pinch.w.y - ((a.y + b.y) / 2 - vh / 2) / view.z / T; clampView(); return; }
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 9) drag.moved = true; if (!drag.moved) return;
+  if (drag.mode === 'pan') { view.x = drag.vx - dx / view.z / T; view.y = drag.vy - dy / view.z / T; clampView(); }
+  if (drag.mode === 'box') ui.box = { x: Math.min(drag.x, e.clientX), y: Math.min(drag.y, e.clientY), w: Math.abs(dx), h: Math.abs(dy) };
+  if (drag.mode === 'wall') { const ox = ui.ghost.x, oy = ui.ghost.y; ghostTo(e.clientX, e.clientY); if (ox !== ui.ghost.x || oy !== ui.ghost.y) place(); }
+};
+const up = e => {
+  if (!ptr.delete(e.pointerId)) return; if (pinch) { if (!ptr.size) pinch = null; drag = null; return; } const d = drag; drag = null; if (!d || e.type === 'pointercancel') { ui.box = null; return; }
+  if (ui.box) {
+    const a = world(ui.box.x, ui.box.y), b = world(ui.box.x + ui.box.w, ui.box.y + ui.box.h), all = game.people.filter(u => u.x > a.x && u.x < b.x && u.y > a.y && u.y - .7 < b.y), army = all.filter(u => u.k !== 'villager');
+    pick(army.length ? army : all); ui.box = null; ui.grouping = false; refresh(); return;
+  }
+  if (d.moved || d.mode === 'wall') return;
+  if (ui.ghost) { if (d.button === 2) ui.ghost = null; else { ghostTo(e.clientX, e.clientY); if (d.mouse) place(); } dirty = true; refresh(); return; }
+  const h = under(e.clientX, e.clientY, !d.mouse);
+  if (d.mouse ? d.button === 2 : true) { if (command(h, !d.mouse)) { dirty = true; refresh(); return; } if (d.mouse) return; }
+  ui.menu = false; choose(h, e.shiftKey); refresh();
+};
+cv.onpointerup = up; cv.onpointercancel = up; cv.oncontextmenu = e => e.preventDefault();
+cv.onwheel = e => { if (!playing) return; e.preventDefault(); const p = world(e.clientX, e.clientY); view.z *= Math.exp(-e.deltaY * .0014); clampView(); const q = world(e.clientX, e.clientY); view.x += p.x - q.x; view.y += p.y - q.y; clampView(); };
+const jump = e => { if (e.buttons || e.type === 'pointerdown') { const r = $('mini').getBoundingClientRect(); view.x = (e.clientX - r.left) / r.width * W; view.y = (e.clientY - r.top) / r.height * H; clampView(); } };
+$('mini').onpointerdown = jump; $('mini').onpointermove = jump;
+const keys = new Set();
+addEventListener('keydown', e => { if (!playing) return; keys.add(e.key.toLowerCase()); const f = { b: 'bBuild', i: 'bIdle', m: 'bArmy', g: 'bBox', p: 'pause' }[e.key.toLowerCase()]; if (f && !$(f).disabled) $(f).click(); if (e.key === 'Escape') { clear(); refresh(); } });
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
+
+// ---- frame
+function resize() { vw = innerWidth; vh = innerHeight; const d = Math.min(devicePixelRatio || 1, 2.5); cv.width = vw * d; cv.height = vh * d; }
+addEventListener('resize', resize);
+let nextUi = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (!paused || !playing) time += dt;
+  const k = 9 * dt / Math.sqrt(view.z), held = (a, b) => keys.has(a) || keys.has(b); if (keys.size) { view.x += k * (held('d', 'arrowright') - held('a', 'arrowleft')); view.y += k * (held('s', 'arrowdown') - held('w', 'arrowup')); clampView(); }
+  if (!paused || !playing) for (let i = 0; i < (playing ? speed : 1); i++) { if (!playing) game.s.t = 30; game.step(dt); }
+  listen(); draw(ctx, vw, vh, cv.width / vw, game, view, ui, time);
+  if (playing) { arrows(); if (now > nextUi || dirty) { nextUi = now + 200; refresh(); minimap(mini, 200, game, view, vw, vh); } }
+}
+function arrows() { // point at raiders outside the screen
+  for (const f of game.foes) { const x = (f.x - view.x) * T * view.z, y = (f.y - view.y) * T * view.z, mx = vw / 2 - 22, my = vh / 2 - 70; if (Math.abs(x) < vw / 2 && Math.abs(y) < vh / 2) continue; const k = Math.min(mx / Math.abs(x || 1), my / Math.abs(y || 1)); ctx.save(); ctx.translate(vw / 2 + x * k, vh / 2 + y * k); ctx.rotate(Math.atan2(y, x)); ctx.fillStyle = '#e2402f'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(-8, -9); ctx.lineTo(-3, 0); ctx.lineTo(-8, 9); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
+}
+function boot(d) { resize(); chrome(false); if (d?.s) start(d.s); else { demo(); title('Keepstone', $('tText').textContent); } requestAnimationFrame(frame); }
+const hot = window.claude?.hot; hot?.snapshot?.(() => playing && !game.s.over ? { s: game.s } : {});
+if (hot?.ready) hot.ready(boot); else boot(hot?.data);
+export const debug = { get game() { return game; }, get view() { return view; }, ui, world };
+if (location.hostname === 'localhost') window.keepstone = debug;
