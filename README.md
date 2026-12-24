@@ -26,12 +26,24 @@ Then open http://localhost:8000. There is nothing to install or build.
 Each game has a five-letter map code, shown when you pause or finish. Type it on the title screen, or give it to
 a friend, to play the same map again. There are four kinds of land: open meadow, river valley, deep forest and highlands.
 
+## Enemies
+
+| | |
+|---|---|
+| Raider | Goes for the nearest building, or anyone in the way |
+| Bowman | From the second raid. Shoots from a distance, falls quickly up close |
+| Brute | From the second raid. Slow, strong, wrecks buildings |
+| Ram | From the third raid. Heads for towers; arrows do a fifth of their damage |
+| Warlord | Leads the final siege. When he falls, the others lose half their health |
+
+Raiders break in where a wall is weakest and least covered by towers. Tap the day counter to see what is coming.
+
 ## Test
 
     node test/play.mjs
 
 Six scripted players with different strategies finish whole games on every difficulty. The test checks that
-each strategy can win on normal, that hard is harder, and that saves still load. It also checks 200 maps for
+each strategy can win on normal, that towers alone are not enough, that hard is harder, and that saves still load. It also checks 200 maps for
 fairness: resources near home, a way in for raiders, and no ruin or camp sealed off. It takes about two minutes.
 
 See [PLAN.md](PLAN.md) for the roadmap.

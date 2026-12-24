@@ -26,7 +26,7 @@ export class Sound {
   }
 }
 // Evens out how loud each one feels: work stays in the background, warnings do not
-const MIX = { tree: 2.2, rock: 3, ore: 3, berry: 3.5, farm: 3.5, build: 2.4, gain: 1.6, arrow: 3.5, hit: 2.6, smash: 1.8, dead: 1.8, born: 1.3, built: 1.1, horn: .6, bell: .7, won: .8, stage: .9, tap: 2.2, order: 1.5, no: 1.7, bird: 1.2 };
+const MIX = { tree: 2.2, rock: 3, ore: 3, berry: 3.5, farm: 3.5, build: 2.4, gain: 1.6, arrow: 3.5, hit: 2.6, smash: 1.8, dead: 1.8, born: 1.3, built: 1.1, horn: .6, boss: .6, slam: 1.4, bell: .7, won: .8, stage: .9, tap: 2.2, order: 1.5, no: 1.7, bird: 1.2 };
 const chord = (s, notes, step, d, v, type = 'triangle') => notes.forEach((f, i) => s.tone(f, d, v, { type, at: i * step }));
 export const SOUNDS = {
   tree: (s, r) => { s.noise(.09, 900 * r, .5, { q: 2 }); s.tone(190 * r, .09, .35, { to: 90 }); },
@@ -38,6 +38,8 @@ export const SOUNDS = {
   arrow: (s, r) => s.noise(.14, 2600 * r, .28, { q: 1.6 }),
   hit: (s, r) => { s.tone(820 * r, .12, .13, { type: 'square', to: 640, cut: 2600 }); s.noise(.06, 2900, .35, { q: 2 }); },
   smash: (s, r) => { s.tone(120 * r, .2, .6, { to: 48 }); s.noise(.13, 480, .55, { q: .8 }); },
+  slam: s => { s.tone(95, .3, .7, { to: 38 }); s.noise(.18, 300, .6, { type: 'lowpass' }); },
+  boss: s => { for (const [f, at, d] of [[98, 0, 1.1], [92.5, .9, 1.1], [98, 1.8, 1.8]]) { s.tone(f, d, .5, { type: 'sawtooth', at, attack: .12, cut: 620 }); s.tone(f * 1.5, d, .22, { type: 'sawtooth', at, attack: .12, cut: 700 }); } },
   dead: (s, r) => s.tone(300 * r, .24, .25, { type: 'triangle', to: 90 }),
   ruin: s => { s.tone(85, .8, .9, { to: 30 }); s.noise(1.1, 420, .9, { type: 'lowpass' }); for (let i = 0; i < 5; i++) s.noise(.12, 700, .4, { at: .12 + i * .13 }); },
   built: s => chord(s, [523, 659, 784], .08, .3, .2),

@@ -27,13 +27,15 @@ svg.i{width:20px;height:20px;flex:none}
 #mini{width:100px;height:100px;border-radius:10px;border:3px solid var(--p);cursor:pointer}
 #side div{display:flex;gap:6px}#side button{background:var(--p);width:47px;padding:0}
 #info{position:fixed;top:46px;left:8px;right:122px;display:grid;gap:6px;justify-items:start;pointer-events:none}
+#boss{width:100%;background:#2b2433!important}#boss .track{margin:4px 0 2px}#boss .track i{background:var(--red)}
+#clock{pointer-events:auto;min-height:0;font-weight:500;text-align:start;background:var(--p);padding:8px 11px}
 #info>div{background:var(--p);border-radius:10px;padding:6px 11px;max-width:360px}
 #clock b{font-weight:800}#clock.warn{background:var(--red)}
 #goal small{display:block;color:var(--dim);font-size:14px}
 #toast{pointer-events:auto;font:inherit;text-align:start}#toast{animation:pop .25s}#toast.bad{background:var(--red)}@keyframes pop{from{transform:translateY(-8px);opacity:0}}
 </style>
 <div id="top"><div id="res"></div></div>
-<div id="info"><div id="clock"></div><div id="goal"></div><div id="toast" role="status" hidden></div></div>
+<div id="info"><button id="clock"></button><div id="boss" hidden><b>Warlord</b><div class="track"><i id="bossbar"></i></div></div><div id="goal"></div><div id="toast" role="status" hidden></div></div>
 <div id="side"><canvas id="mini" width="200" height="200" aria-label="Overview map, tap to jump"></canvas><div><button id="pause" aria-label="Pause">❚❚</button><button id="speed" aria-label="Game speed">1×</button></div><div><button id="mute" aria-label="Sound"></button></div></div>
 
 <style>

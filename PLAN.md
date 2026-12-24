@@ -27,7 +27,7 @@ Each milestone ends in a playable build. A milestone is finished when its "done 
 | 0.2 (done) | Game feel | Sound, falling units and collapsing buildings, attack alerts, a bell that calls villagers inside, a flag for new soldiers, three squads | Raids read clearly with your eyes half on the economy |
 | 0.3 (done) | Choices | Difficulty levels, upgrades at the castle (tools, masonry, fletching, steel), a market to trade surplus | Two different build orders both win |
 | 0.4 (done) | A living map | Fog of war, four kinds of land (meadow, river, forest, highlands), ruins to search, raider camps to clear, map codes to share | Two maps play differently |
-| 0.5 | Better enemies | Archers, rams, raiders that look for weak walls, a boss at the final siege | Towers alone no longer win |
+| 0.5 (done) | Better enemies | Bowmen, rams that shrug off arrows, raiders that look for weak walls, raid forecasts, a warlord who leads the final siege | Towers alone no longer win |
 | 0.6 | Reasons to return | Challenges, best times, an endless mode, cosmetic castle styles | A second game starts within a minute of the first |
 | Later | Multiplayer | Two players, sharing the same rules code | Only if single player holds up |
 

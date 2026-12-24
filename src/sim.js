@@ -15,8 +15,12 @@ export const UNIT = {
   villager: { name: 'Villager', hp: 35, speed: 2.5, dmg: 3, range: 1.1, rate: 1, cost: { food: 40 }, time: 7 },
   spearman: { name: 'Spearman', hp: 85, speed: 2.5, dmg: 9, range: 1.2, rate: .9, cost: { food: 45, wood: 25 }, time: 9 },
   archer: { name: 'Archer', hp: 45, speed: 2.6, dmg: 7, range: 5.2, rate: 1.1, cost: { food: 40, wood: 30, gold: 8 }, time: 10 },
-  raider: { name: 'Raider', hp: 48, speed: 1.9, dmg: 6, range: 1.1, rate: 1, foe: true },
-  brute: { name: 'Brute', hp: 170, speed: 1.35, dmg: 20, range: 1.3, rate: 1.6, foe: true },
+  // wreck: damage to buildings, armor: how much of an arrow's damage gets through
+  raider: { name: 'Raider', many: 'raiders', hp: 48, speed: 1.9, dmg: 6, range: 1.1, rate: 1, foe: true, info: 'Goes for the nearest building, or anyone in the way' },
+  bowman: { name: 'Bowman', many: 'bowmen', hp: 34, speed: 1.9, dmg: 5, range: 4.8, rate: 1.3, foe: true, info: 'Shoots from a distance, but falls quickly up close' },
+  brute: { name: 'Brute', many: 'brutes', hp: 170, speed: 1.35, dmg: 20, wreck: 32, range: 1.3, rate: 1.6, foe: true, info: 'Slow and strong. Wrecks buildings' },
+  ram: { name: 'Ram', many: 'rams', hp: 240, speed: 1.1, dmg: 0, wreck: 75, range: 1.3, rate: 2.2, armor: .2, foe: true, info: 'Heads for your towers. Arrows barely scratch it, so send spearmen' },
+  warlord: { name: 'Warlord', many: 'warlords', hp: 1100, speed: 1.2, dmg: 26, wreck: 60, range: 1.6, rate: 1.5, armor: .5, foe: true, info: 'Hits everyone around him. When he falls, his raiders lose heart' },
 };
 export const STAGES = [
   { name: 'Camp', hp: 700 },
@@ -133,7 +137,7 @@ export class Game {
         // a trodden path, so a site is never sealed inside a wood
         for (let j = 0; j < 30; j++) { const px = Math.floor(x + 1 + (c - x - 1) * j / 40), py = Math.floor(y + 1 + (c - y - 1) * j / 40); if (s.nodes[id(px, py)]?.k === 'tree') { delete s.nodes[id(px, py)]; delete s.nodes[id(px + 1, py)]; } }
         const o = { id: s.nid++, k, x, y, loot: k === 'camp' ? 'hoard' : ['gold', 'people', 'stone'][i / 2], done: false, found: false }; s.sites.push(o);
-        if (k === 'camp') { const g = Math.max(2, Math.round(3 * this.level.size)); for (let j = 0; j <= g; j++) { const u = this.addUnit(j < g ? 'raider' : 'brute', x + 1 + Math.cos(j * 2.1) * 1.6, y + 1 + Math.sin(j * 2.1) * 1.4); u.home = o.id; } }
+        if (k === 'camp') { const g = Math.max(2, Math.round(3 * this.level.size)); for (let j = 0; j <= g; j++) { const u = this.addUnit(j < g ? (j % 3 === 1 ? 'bowman' : 'raider') : 'brute', x + 1 + Math.cos(j * 2.1) * 1.6, y + 1 + Math.sin(j * 2.1) * 1.4); u.home = o.id; } }
         break;
       }
     });
@@ -215,6 +219,12 @@ export class Game {
     const b = this.occ[k] && this.byId.get(this.occ[k]);
     return !!b && !foe && b.k !== 'farm' && b.k !== 'wall';
   }
+  // How raiders judge a way through a building: the weaker it is, and the fewer towers cover it, the better
+  breach(o) {
+    let c = 4 + o.hp / 32; if (o.k !== 'wall') return c + 4;
+    for (const t of this.s.blds) if (t.k === 'tower' && t.done >= 1 && Math.hypot(t.x - o.x, t.y - o.y) < 6) c += 4; return c;
+  }
+  strike(f, dmg, arrow) { f.hp -= dmg * (arrow ? UNIT[f.k].armor ?? 1 : 1); }
   // A* to within `reach` of a square. Raiders may plan through buildings at a price; they then have to break them.
   route(u, r, foe = false) {
     const sx = Math.max(0, Math.min(W - 1, Math.floor(u.x))), sy = Math.max(0, Math.min(H - 1, Math.floor(u.y))), start = id(sx, sy);
@@ -238,7 +248,7 @@ export class Game {
         if (dx && dy && !bn && (this.blocked(id(x + dx, y), foe) || this.blocked(id(x, y + dy), foe))) continue;
         const o = foe && this.occ[n] ? this.byId.get(this.occ[n]) : null;
         if (o && dx && dy) continue;
-        const c = g[k] + (dx && dy ? 1.41 : 1) + (o ? (o.k === 'wall' ? 14 : 18) : 0) + (this.s.ford[n] ? 1 : 0);
+        const c = g[k] + (dx && dy ? 1.41 : 1) + (o ? this.breach(o) : 0) + (this.s.ford[n] ? 1 : 0);
         if (c < g[n]) { g[n] = c; from[n] = k; push([c + h(x + dx, y + dy), n]); }
       }
     }
@@ -375,7 +385,7 @@ export class Game {
     if (s.study && (s.study.p += dt / (s.tech[s.study.k] ? 35 : 22)) >= 1) this.learned(s.study.k);
     for (const k in PRICE) s.price[k] += (PRICE[k] - s.price[k]) * Math.min(1, dt / 45);
     if (s.siege) {
-      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, Math.round((3 + s.raids * .6) * this.threat), Math.round((1 + s.raids / 4) * this.threat)); this.say('siege'); } }
+      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { this.siege(); } }
       else if (!this.foes.length) { s.over = 'won'; this.say('won'); }
     }
     if (s.bell) { if (this.foes.length) s.bellFoes = true; else if (s.bellFoes) this.ring(false); } // danger over: back to work
@@ -383,20 +393,30 @@ export class Game {
     for (const b of [...s.blds]) this.stepBuilding(b, dt);
     for (const u of [...s.units]) if (u.hp > 0) this.stepUnit(u, dt);
     this.spread(dt);
-    if (s.units.some(u => u.hp <= 0)) { for (const u of s.units) if (u.hp <= 0) { this.say('dead', { x: u.x, y: u.y, foe: !!UNIT[u.k].foe, k: u.k, kind: u.kind, dir: u.dir, id: u.id }); if (UNIT[u.k].foe) s.killed++; } s.units = s.units.filter(u => u.hp > 0); this.index(); }
+    if (s.units.some(u => u.hp <= 0)) { for (const u of s.units) if (u.hp <= 0) { this.say('dead', { x: u.x, y: u.y, foe: !!UNIT[u.k].foe, k: u.k, kind: u.kind, dir: u.dir, id: u.id }); if (UNIT[u.k].foe) s.killed++; if (u.k === 'warlord') { for (const f of this.foes) f.hp *= .5; this.say('broken', { x: u.x, y: u.y }); } } s.units = s.units.filter(u => u.hp > 0); this.index(); }
     if (this.castle.hp <= 0) { this.castle.hp = 0; s.over = 'lost'; this.say('lost'); return; }
     for (const b of s.blds.filter(b => b.hp <= 0)) { this.say('ruin', { x: mid(b).x, y: mid(b).y, k: b.k, bx: b.x, by: b.y }); this.drop(b); }
   }
   raid() {
-    const s = this.s; s.raids++; const n = s.raids, side = s.side;
-    this.spawn(side, Math.max(1, Math.round((1 + n * 2) * this.threat)), Math.floor(n / 2 * this.threat)); this.say('raid', { side });
+    const s = this.s; s.raids++; const n = s.raids, side = s.side, plan = this.plan(n);
+    this.spawn(side, plan); this.say('raid', { side, plan });
     s.side = Math.floor(this.rnd() * 4);
   }
-  spawn(side, raiders, brutes) {
+  plan(n = this.s.raids + 1) { // who comes with raid number n. Bowmen join from the second, rams from the third
+    const t = this.threat, all = Math.max(1, Math.round((1 + n * 1.9) * t)), bow = n < 2 ? 0 : Math.max(1, Math.floor(all * .28));
+    return { raider: all - bow, bowman: bow, brute: Math.floor(n / 2 * t), ram: n < 3 ? 0 : Math.max(1, Math.round((n - 1) * .45 * t)) };
+  }
+  siege() {
+    const s = this.s, t = this.threat, all = Math.round((2.6 + s.raids * .5) * t), bow = Math.max(1, Math.floor(all * .3));
+    for (let i = 0; i < 4; i++) this.spawn(i, { raider: all - bow, bowman: bow, brute: Math.round((.6 + s.raids / 5) * t), ram: i % 2 === s.side % 2 ? Math.max(1, Math.round(t)) : 0, warlord: i === s.side ? 1 : 0 });
+    this.say('siege', { side: s.side });
+  }
+  spawn(side, plan) {
+    const kinds = Object.entries(plan).flatMap(([k, n]) => Array(n).fill(k));
     const p = 8 + this.rnd() * (W - 16);
-    for (let i = 0; i < raiders + brutes; i++) {
-      const o = Math.max(1.5, Math.min(W - 1.5, p + (i - (raiders + brutes) / 2) * .8)), e = i % 2 ? .6 : 1.6;
-      const [x, y] = [[o, e], [W - e, o], [o, H - e], [e, o]][side]; this.addUnit(i < raiders ? 'raider' : 'brute', x, y);
+    for (let i = 0; i < kinds.length; i++) {
+      const o = Math.max(1.5, Math.min(W - 1.5, p + (i - kinds.length / 2) * .8)), e = i % 2 ? .6 : 1.6;
+      const [x, y] = [[o, e], [W - e, o], [o, H - e], [e, o]][side]; this.addUnit(kinds[i], x, y);
     }
   }
   spread(dt) { // keep people from standing inside each other
@@ -421,7 +441,7 @@ export class Game {
     const pow = b.k === 'tower' ? 9 : b.k === 'castle' ? 4 + 5 * this.s.stage : 0;
     if (pow && (b.cd -= dt) <= 0) {
       const c = mid(b), f = this.nearFoe(c, b.k === 'tower' ? 6.5 : 7.5);
-      if (f) { b.cd = 1; f.hp -= pow * this.boost('arrows') + Math.min(12, this.inside(b)) * (b.k === 'tower' ? 1.5 : 1); this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
+      if (f) { b.cd = 1; this.strike(f, pow * this.boost('arrows') + Math.min(12, this.inside(b)) * (b.k === 'tower' ? 1.5 : 1), true); this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
     }
   }
   rally(b, u) { if (this.s.nodes[b.rally]) this.gather([u], b.rally); else if (b.rallyKind) { u.kind = b.rallyKind; const n = this.nearNode(u.kind, b.rally % W, Math.floor(b.rally / W), u); if (n) this.toNode(u, n.key); } }
@@ -500,14 +520,15 @@ export class Game {
   }
   fight(u, f, dt) {
     const d = UNIT[u.k];
-    if (dist(u, f) <= d.range) { u.path = []; u.busy = true; u.dir = f.x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = d.rate; f.hp -= d.dmg * (u.k === 'spearman' ? this.boost('steel') : u.k === 'archer' ? this.boost('arrows') : 1); this.hit(u, f); } return; }
+    if (dist(u, f) <= d.range) { u.path = []; u.busy = true; u.dir = f.x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = d.rate; this.strike(f, d.dmg * (u.k === 'spearman' ? this.boost('steel') : u.k === 'archer' ? this.boost('arrows') : 1), d.range > 2); this.hit(u, f);
+      if (u.k === 'warlord') { for (const v of this.s.units) if (v !== f && !UNIT[v.k].foe && !v.in && dist(v, u) < 1.9) { v.hp -= d.dmg * .6; this.hit(u, v); } this.say('slam', { x: u.x, y: u.y }); } } return; }
     if ((u.re = (u.re || 0) - dt) <= 0 || !u.path.length) { u.re = .7; u.path = this.route(u, { x: Math.floor(f.x), y: Math.floor(f.y), s: 1, on: true }, !!d.foe); }
     this.walk(u, dt);
   }
   hit(u, f) { if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: f.x, ty: f.y - .4 }); else this.say('hit', { x: f.x, y: f.y, id: f.id, dir: u.dir }); }
   smash(u, b) {
     u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1;
-    if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].dmg * (u.k === 'brute' ? 1.6 : 1); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id, k: b.k }); }
+    if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].wreck || UNIT[u.k].dmg; if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: mid(b).x, ty: mid(b).y - .5 }); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id, k: b.k }); }
   }
   stepFoe(u, dt) {
     if (u.home) { // a guard: fights whoever comes close, never strays far
@@ -516,15 +537,16 @@ export class Game {
       if (dist(u, c) > 2.4 && !u.path.length) u.path = this.route(u, { x: o.x, y: o.y, s: 2, on: true }, true);
       this.walk(u, dt); return;
     }
-    const p = this.nearPerson(u, u.k === 'brute' ? 1.8 : 3.2);
+    const p = u.k === 'ram' ? null : this.nearPerson(u, { brute: 1.8, bowman: 5.6, warlord: 3 }[u.k] || 3.2), bow = u.k === 'bowman';
     if (p) { // a wall between us? knock it down first
       const n = u.path[0], b = n && this.occ[id(Math.floor(n[0]), Math.floor(n[1]))], o = b && this.byId.get(b);
       if (o && o.k !== 'farm' && dist(u, p) > UNIT[u.k].range) return this.smash(u, o);
       u.at = null; return this.fight(u, p, dt);
     }
+    const lure = b => b.k === 'castle' ? 4 : b.k === 'tower' && u.k === 'ram' ? 9 : 0;
     let b = this.byId.get(u.at);
-    if (!b || !b.max) { b = this.s.blds.filter(b => b.k !== 'wall').sort((p, q) => gap(u, rect(p)) + (p.k === 'castle' ? -4 : 0) - gap(u, rect(q)) - (q.k === 'castle' ? -4 : 0))[0]; if (!b) return; u.at = b.id; u.path = this.route(u, rect(b), true); }
-    if (gap(u, rect(b)) <= 1.15) { u.path = []; return this.smash(u, b); }
+    if (!b || !b.max || !('done' in b)) { b = this.s.blds.filter(b => b.k !== 'wall').sort((p, q) => gap(u, rect(p)) - lure(p) - gap(u, rect(q)) + lure(q))[0]; if (!b) return; u.at = b.id; u.path = this.route(u, rect(b), true); }
+    if (gap(u, rect(b)) <= (bow ? 4.2 : 1.15)) { u.path = []; return this.smash(u, b); }
     const n = u.path[0], oid = n && this.occ[id(Math.floor(n[0]), Math.floor(n[1]))], o = oid && this.byId.get(oid);
     if (o && o.k !== 'farm' && gap(u, rect(o)) < .8) return this.smash(u, o);
     if (this.walk(u, dt)) { u.path = this.route(u, rect(b), true); if (!u.path.length) u.at = null; }

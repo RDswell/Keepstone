@@ -11,7 +11,7 @@ const icon = k => `<svg class="i" viewBox="0 0 20 20" fill="${HUE[k]}" role="img
 const cost = c => `<span class="cost">${Object.entries(c).map(([k, n]) => `<span class="${game.s.res[k] < n ? 'short' : ''}">${icon(k)}${n}</span>`).join('')}</span>`;
 
 let game, view = { x: W / 2, y: H / 2, z: 1 }, playing = false, paused = false, speed = 1, vw = 0, vh = 0, time = 0, last = 0;
-const ui = { sel: new Set(), bld: 0, node: null, ghost: null, box: null, fx: [], hot: {}, menu: false, site: 0, grouping: false, ups: false, hurt: {}, push: {} };
+const ui = { sel: new Set(), bld: 0, node: null, ghost: null, box: null, fx: [], hot: {}, menu: false, site: 0, foe: 0, grouping: false, ups: false, hurt: {}, push: {} };
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches; let shake = 0, alert = null, alertAt = -99;
 
 // ---- goals double as the tutorial
@@ -24,10 +24,10 @@ const GOALS = [
   [() => 'Search a ruin', 'Send a villager into the fog to find one', g => !g.s.sites.length || g.s.sites.some(o => o.done)],
   [() => 'Raise the timber hall', 'Tap your camp to see the cost', g => g.s.stage >= 1],
   [() => 'Choose an upgrade', 'Tap your hall, then Upgrades', g => g.s.study || Object.values(g.s.tech).some(Boolean)],
-  [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'You need a barracks first', g => g.people.length - count(g) >= 4],
+  [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'Spearmen stop rams. Arrows do not', g => g.people.length - count(g) >= 4],
   [() => 'Raise the stone keep', 'A storehouse next to rock speeds up stone', g => g.s.stage >= 2],
   [() => 'Raise the castle', 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
-  [() => 'Survive the siege', 'They come from every side', () => false],
+  [() => 'Survive the siege', 'Bring down the warlord and the rest lose heart', () => false],
 ];
 const has = (g, k) => g.s.blds.some(b => b.k === k && b.done >= 1), count = g => g.s.units.filter(u => u.k === 'villager').length;
 
@@ -58,7 +58,7 @@ function demo() { // the title screen shows a finished castle at work
 }
 function start(saved, seed) {
   game = saved ? new Game(0, saved) : new Game(seed ?? Math.floor(Math.random() * SEEDS), null, lvl);
-  Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear(); ui.site = 0; ui.ups = false;
+  Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear(); ui.site = 0; ui.foe = 0; ui.ups = false;
   view = { x: W / 2, y: H / 2, z: vw < 700 ? 1 : 1.35 }; playing = true; paused = false; $('title').hidden = true; chrome(true); refresh(); save();
   if (!saved) toast(`${LANDS[game.s.land].name}. ${LANDS[game.s.land].info}`), toastEnd += 3500;
 }
@@ -76,10 +76,15 @@ $('tAgain').onclick = () => start(null, game.s.seed); $('code').onkeydown = e =>
 // ---- messages
 let toastEnd = 0, toastAt = null; $('toast').onclick = () => { if (toastAt) { view.x = toastAt.x; view.y = toastAt.y; clampView(); } $('toast').hidden = true; };
 function danger(e, what) { // tell the player once in a while, and only about things they cannot see
-  if (time - alertAt < 9) return; const seen = Math.abs(e.x - view.x) < vw / view.z / T / 2 && Math.abs(e.y - view.y) < vh / view.z / T / 2; if (seen) return;
+  if (time - alertAt < 9 || performance.now() < toastEnd) return; const seen = Math.abs(e.x - view.x) < vw / view.z / T / 2 && Math.abs(e.y - view.y) < vh / view.z / T / 2; if (seen) return;
   alertAt = time; alert = { x: e.x, y: e.y, t: time }; say('alarm'); toast(`${what} under attack. Tap to look`, 1, e);
 }
 function toast(text, bad, at) { if (bad && !at) say('no'); toastAt = at; const e = $('toast'); e.hidden = true; e.offsetWidth; e.textContent = text; e.className = bad ? 'bad' : ''; e.hidden = false; toastEnd = performance.now() + (bad ? 5000 : 3000); }
+// What is coming, in words
+const crowd = p => { const a = Object.entries(p).filter(([, n]) => n).map(([k, n]) => `${n} ${n > 1 ? UNIT[k].many : UNIT[k].name.toLowerCase()}`); return a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a.at(-1) : a[0]; };
+const TIPS = { bowman: 'Bowmen shoot from afar. Get soldiers close to them', brute: 'Brutes wreck buildings. Stop them early', ram: 'Arrows barely scratch rams. Send spearmen' };
+const forecast = () => { const s = game.s; toast(s.siege ? 'The siege: raiders on every side, rams, and their warlord' : `Scouts expect ${crowd(game.plan())} from the ${SIDES[s.side]}`); toastEnd += 2500; };
+$('clock').onclick = () => forecast();
 const SIDES = ['north', 'east', 'south', 'west'];
 function listen() {
   ui.hot = {};
@@ -91,7 +96,7 @@ function listen() {
       else if (['arrow', 'hit', 'smash', 'dead', 'born', 'built'].includes(e.type)) sayAt(e.type, e.x, e.y, .8);
       else if (e.type === 'ruin') sayAt('ruin', e.x, e.y, 1.2);
       else if (['bell', 'clear', 'stage', 'won', 'lost'].includes(e.type)) say(e.type);
-      if (e.type === 'raid' || e.type === 'siege') say('horn');
+      if (e.type === 'raid' || e.type === 'siege') say(e.type === 'siege' ? 'boss' : 'horn');
       if (e.type === 'smash') danger(e, `Your ${e.k === 'castle' ? STAGES[game.s.stage].name.toLowerCase() : BUILD[e.k].name.toLowerCase()} is`);
       if (e.type === 'hit') { const u = game.byId.get(e.id); if (u && !UNIT[u.k].foe) danger(e, u.k === 'villager' ? 'Your villagers are' : 'Your soldiers are'); }
     }
@@ -105,11 +110,14 @@ function listen() {
     else if (e.type === 'built' || e.type === 'born') fx({ type: 'puff', x: e.x, y: e.y, n: 9, r: 1.2, c: '#fff6cf', d: .6 });
     if (!playing) continue;
     if (e.type === 'built' && e.k !== 'wall') toast(`${BUILD[e.k].name} finished`);
+    if (e.type === 'dawn' && game.day >= 2 && !game.foes.length) forecast();
+    if (e.type === 'slam') { sayAt('slam', e.x, e.y); fx({ type: 'ring', x: e.x, y: e.y, c: '#ff8a5c', d: .4 }); shake = Math.max(shake, .12); }
+    if (e.type === 'broken') { say('stage'); shake = .6; fx({ type: 'puff', x: e.x, y: e.y, n: 22, r: 3, c: '#ffd23f', d: 1.3 }); toast('The warlord is down! His raiders lose heart', 0, e); }
     if (e.type === 'found') { toast(e.k === 'ruin' ? 'You found an old ruin' : 'You found a raider camp', 0, e); say('born'); alert = { x: e.x, y: e.y, t: time }; }
     if (e.type === 'claim') { say('built'); fx({ type: 'puff', x: e.x, y: e.y, n: 14, r: 1.6, c: '#ffe58a', d: .9 }); toast({ gold: 'The ruin held 70 gold', stone: 'You carry off 120 stone from the ruin', people: 'Two villagers were hiding here. They join you', hoard: 'Camp cleared: 110 gold and 80 food. Later raids will be smaller' }[e.loot], 0, e); }
     if (e.type === 'tech') { say('built'); toast(`${TECH[e.k].name} ready`); }
-    if (e.type === 'raid') { const f = game.foes[0]; toast(`Raiders from the ${SIDES[e.side]}!${game.s.raids < 3 ? ' Ring the bell to shelter villagers' : ''}`, 1, f && { x: f.x, y: f.y }); }
-    if (e.type === 'siege') toast('The siege has begun, on every side!', 1, { x: W / 2, y: H / 2 });
+    if (e.type === 'raid') { const f = game.foes[0]; const met = game.s.met ??= {}, fresh = ['ram', 'brute', 'bowman'].find(k => e.plan[k] && !met[k]); if (fresh) met[fresh] = 1; toast(`Raiders from the ${SIDES[e.side]}! ${fresh ? TIPS[fresh] : game.s.raids < 3 ? 'Ring the bell to shelter villagers' : ''}`, 1, f && { x: f.x, y: f.y }); toastEnd += 3000; }
+    if (e.type === 'siege') toast(`The siege has begun! Their warlord comes from the ${SIDES[e.side]}`, 1, { x: W / 2, y: H / 2 });
     if (e.type === 'bell') toast('Villagers are taking shelter'); if (e.type === 'clear') toast('All clear. Back to work');
     if (e.type === 'lost') { shake = 1; for (let i = 0; i < 6; i++) fx({ type: 'puff', x: W / 2 + (i % 3 - 1) * 1.4, y: H / 2 + (i % 2) - 1, n: 18, r: 3, c: '#8d8576', d: 1.6, t: time + i * .12 }); }
     if (e.type === 'stage') { toast(e.stage === 3 ? 'The castle stands! The siege is coming' : `${STAGES[e.stage].name} finished`); fx({ type: 'puff', x: W / 2, y: H / 2, n: 24, r: 4, c: '#fff6cf', d: 1.4 }); }
@@ -122,7 +130,7 @@ function listen() {
 // ---- panels
 let dirty = true;
 const selected = () => [...ui.sel].map(i => game.byId.get(i)).filter(u => u && u.hp > 0 && 'do' in u);
-const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.site = 0; ui.menu = false; ui.ups = false; ui.ghost = null; dirty = true; };
+const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.site = 0; ui.foe = 0; ui.menu = false; ui.ups = false; ui.ghost = null; dirty = true; };
 const pick = us => { clear(); us.forEach(u => ui.sel.add(u.id)); };
 const head = t => `<header><h2>${t}</h2><button data-a="close" aria-label="Close">✕</button></header>`;
 const trainBtn = (b, k) => `<button class="card" data-a="train" data-k="${k}"><span>Train ${UNIT[k].name.toLowerCase()}</span>${cost(UNIT[k].cost)}</button>`;
@@ -153,6 +161,9 @@ function panel() {
       if (b.done < 1) h += '<p>Under construction.</p>'; else if (b.k === 'market') h += '<p>Prices shift as you trade, then settle again.</p><div class="trade">' + ['food', 'wood', 'stone'].map(k => `<span>${icon(k)}${LOT}</span><button data-a="trade" data-k="${k}"><span>Sell for ${game.sellFor(k)}${icon('gold')}</span></button><button data-a="trade" data-k="${k}" data-buy="1"><span>Buy for ${game.buyFor(k)}${icon('gold')}</span></button>`).join('') + '</div>'; else if (b.k === 'barracks') h += queue(b) + `<div class="row" style="margin-bottom:8px">${trainBtn(b, 'spearman')}${trainBtn(b, 'archer')}</div><p>${b.post ? 'New soldiers go to the flag.' : 'New soldiers wait at the door.'} ${coarse ? 'Tap' : 'Right-click'} the ground to ${b.post ? 'move the flag' : 'plant a flag for them'}.</p>`; else h += `<p>${BUILD[b.k].info}.${b.k === 'house' || b.k === 'tower' ? ` Shelters ${SHELTER[b.k]} villagers when the bell rings.` : ''}${b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? ' Nobody works here yet.' : ''}</p>`;
       h += `<div class="row">${b.done < 1 || b.hp < b.max ? `<button data-a="help">${b.done < 1 ? 'Send a builder' : 'Repair'}</button>` : b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? '<button class="go" data-a="help">Send a villager</button>' : ''}<button data-a="raze">${b.done < 1 ? 'Cancel' : 'Tear down'}</button></div>`;
     }
+  } else if (ui.foe && game.byId.get(ui.foe)?.hp > 0) {
+    const f = game.byId.get(ui.foe), army = game.people.length - count(game);
+    h = head(UNIT[f.k].name) + `<p>${UNIT[f.k].info}.</p><button class="go" style="width:100%" data-a="charge" ${army ? '' : 'disabled'}>${army ? `Send the army (${army})` : 'You need soldiers first'}</button>`;
   } else if (ui.site) {
     const o = s.sites.find(o => o.id === ui.site), g = game.guards(o).length, army = game.people.length - count(game);
     if (o.k === 'ruin') h = head('Old ruin') + (o.done ? '<p style="margin:0">Nothing left but stones.</p>' : '<p>Something is still hidden here. Anyone can search it.</p><button class="go" style="width:100%" data-a="visit">Send a villager</button>');
@@ -175,13 +186,14 @@ function refresh() {
   $('goal').innerHTML = `${GOALS[s.goal][0](game)}<small>${GOALS[s.goal][1]}</small>`;
   $('bIdle').textContent = idle ? `Idle ${idle}` : 'Idle'; $('bIdle').disabled = !idle; $('bIdle').className = idle ? 'call' : '';
   $('bArmy').textContent = army ? `Army ${army}` : 'Army'; $('bArmy').disabled = !army; $('bBox').className = ui.grouping ? 'on' : ''; $('bBuild').className = ui.menu || ui.ghost ? 'on' : '';
+  const boss = s.siege && s.units.find(u => u.k === 'warlord'); $('boss').hidden = !boss; if (boss) $('bossbar').style.width = boss.hp / boss.max * 100 + '%';
   $('bBell').textContent = s.bell ? 'All clear' : 'Bell'; $('bBell').className = s.bell ? 'on' : foes ? 'alarm' : '';
   const squads = [1, 2, 3].map(n => s.units.filter(u => u.sq === n).length), qs = squads.join(); $('squads').hidden = !squads.some(Boolean);
   if (qs !== squadSig) { squadSig = qs; $('squads').innerHTML = squads.map((c, i) => c ? `<button data-n="${i + 1}" aria-label="Squad ${i + 1}, ${c} soldiers"><b>${i + 1}</b> · ${c}</button>` : '').join(''); }
   if (performance.now() > toastEnd) $('toast').hidden = true;
   // Rebuild the panel only when something it shows has changed, so taps never land on a vanishing button
   const b = ui.bld && game.byId.get(ui.bld), costs = b?.k === 'castle' ? [UNIT.villager.cost, STAGES[s.stage + 1]?.cost, ...Object.keys(TECH).map(k => TECH[k].cost[s.tech[k]])] : b?.k === 'barracks' ? [UNIT.spearman.cost, UNIT.archer.cost] : ui.ghost ? [BUILD[ui.ghost.k].cost] : ui.menu ? Object.values(BUILD).map(d => d.cost) : [];
-  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, ui.site, ui.site && [s.sites.find(o => o.id === ui.site).done, game.guards({ id: ui.site }).length, game.people.length - count(game)], s.nodes[ui.node]?.a, s.stage, !!s.up, ui.ups, s.study?.k, Object.values(s.tech), b?.k === 'market' && ['food', 'wood', 'stone'].map(k => [game.sellFor(k), game.buyFor(k)]), costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
+  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, ui.foe && [ui.foe, game.byId.has(ui.foe), game.people.length - count(game)], ui.site, ui.site && [s.sites.find(o => o.id === ui.site).done, game.guards({ id: ui.site }).length, game.people.length - count(game)], s.nodes[ui.node]?.a, s.stage, !!s.up, ui.ups, s.study?.k, Object.values(s.tech), b?.k === 'market' && ['food', 'wood', 'stone'].map(k => [game.sellFor(k), game.buyFor(k)]), costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
   if ((dirty || now !== sig) && !holding) { sig = now; dirty = false; if (ui.bld && !b) ui.bld = 0; if (ui.node != null && !s.nodes[ui.node]) ui.node = null; panel(); }
   if ($('qbar') && b?.q?.length) $('qbar').style.width = b.qt / UNIT[b.q[0]].time * 100 + '%'; if ($('ubar') && s.up) $('ubar').style.width = s.up.p * 100 + '%'; if ($('sbar') && s.study) $('sbar').style.width = s.study.p * 100 + '%';
 }
@@ -196,6 +208,7 @@ $('panel').onclick = e => {
   if (d.a === 'ghost') { if (!game.can(BUILD[d.k].cost)) return toast(lack(BUILD[d.k].cost), 1); const keep = selected(); clear(); keep.forEach(u => u.k === 'villager' && ui.sel.add(u.id)); ui.ghost = { k: d.k, ...free(d.k) }; }
   if (d.a === 'place') place();
   if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? 'No room. Build a house' : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
+  if (d.a === 'charge') { const f = game.byId.get(ui.foe); if (f) game.attack(game.people.filter(u => u.k !== 'villager'), f); clear(); }
   if (d.a === 'visit') { const o = game.s.sites.find(o => o.id === ui.site), at = { x: o.x + 1, y: o.y + 1 }; if (o.k === 'ruin') { const us = hands(at, 1); us.forEach(u => { u.back = null; }); if (us.length) game.move(us, at.x, at.y + .3); else toast('No villagers free', 1); } else storm(o, game.people.filter(u => u.k !== 'villager')); clear(); }
   if (d.a === 'ups') ui.ups = !ui.ups;
   if (d.a === 'study') { const r = game.study(d.k); if (r === 'cost') toast(lack(TECH[d.k].cost[game.s.tech[d.k]]), 1); }
@@ -255,7 +268,7 @@ let lastTap = { t: 0, id: 0 };
 function choose(h, add) {
   const u = h.unit && !UNIT[h.unit.k].foe ? h.unit : null;
   if (u) { const twice = lastTap.id === u.id && performance.now() - lastTap.t < 350; lastTap = { t: performance.now(), id: u.id }; if (twice) return pick(game.people.filter(o => o.k === u.k && Math.abs(o.x - view.x) < vw / view.z / T / 2 && Math.abs(o.y - view.y) < vh / view.z / T / 2)); if (add) { ui.bld = 0; ui.node = null; ui.sel.add(u.id); dirty = true; } else pick([u]); return; }
-  clear(); if (h.site && !h.unit) ui.site = h.site.id; else if (h.bld) ui.bld = h.bld.id; else if (h.node != null) ui.node = h.node;
+  clear(); if (h.unit) ui.foe = h.unit.id; else if (h.site) ui.site = h.site.id; else if (h.bld) ui.bld = h.bld.id; else if (h.node != null) ui.node = h.node;
 }
 
 // ---- pointers: one finger pans, two zoom. A mouse drags a box, and orders with the right button.
@@ -288,7 +301,7 @@ const up = e => {
   if (ui.ghost) { if (d.button === 2) ui.ghost = null; else { ghostTo(e.clientX, e.clientY); if (d.mouse) place(); } dirty = true; refresh(); return; }
   const h = under(e.clientX, e.clientY, !d.mouse);
   if (d.mouse ? d.button === 2 : true) { if (command(h, !d.mouse)) { say('order'); dirty = true; refresh(); return; } if (d.mouse) return; }
-  ui.menu = false; choose(h, e.shiftKey); if (ui.sel.size || ui.bld || ui.site || ui.node != null) say('tap'); refresh();
+  ui.menu = false; choose(h, e.shiftKey); if (ui.sel.size || ui.bld || ui.site || ui.foe || ui.node != null) say('tap'); refresh();
 };
 cv.onpointerup = up; cv.onpointercancel = up; cv.oncontextmenu = e => e.preventDefault();
 cv.onwheel = e => { if (!playing) return; e.preventDefault(); const p = world(e.clientX, e.clientY); view.z *= Math.exp(-e.deltaY * .0014); clampView(); const q = world(e.clientX, e.clientY); view.x += p.x - q.x; view.y += p.y - q.y; clampView(); };

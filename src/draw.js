@@ -117,21 +117,32 @@ function light(g, x, y, r, a) {
   g.globalAlpha = a; g.drawImage(glow, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1;
 }
 const TUNIC = { berry: '#c65a86', farm: '#e0b13c', tree: '#4f8f5b', rock: '#8f95a8', ore: '#e39a2d' };
+function ram(g, u, x, y, t, fall) {
+  g.save(); g.translate(x, y); g.scale(u.dir, 1 - fall * .5); shade(g, 0, 0, 22, 7); const roll = u.path.length ? t * 4 : 0, jab = u.busy ? Math.max(0, Math.sin(t * 5)) * 8 : 0;
+  box(g, -12 + jab, -13, 36, 6, C.wood); box(g, -12 + jab, -13, 36, 2, '#b98350'); poly(g, '#8b8f9c', 24 + jab, -15, 31 + jab, -10, 24 + jab, -5);
+  poly(g, '#6e3b46', -20, -10, -14, -28, 13, -28, 18, -10); poly(g, '#8c4c58', -20, -10, -14, -28, -3, -28, -5, -10); g.strokeStyle = '#40202f'; g.lineWidth = 1.4; for (const q of [-9, 2, 11]) { g.beginPath(); g.moveTo(q, -28); g.lineTo(q + 1, -10); g.stroke(); }
+  for (const w of [-12, 10]) { oval(g, C.dark, w, -4, 6, 6); oval(g, C.wood, w, -4, 4.2, 4.2); g.strokeStyle = C.dark; g.lineWidth = 1.3; for (let i = 0; i < 2; i++) { const a = roll + i * 1.57; g.beginPath(); g.moveTo(w - Math.cos(a) * 4, -4 - Math.sin(a) * 4); g.lineTo(w + Math.cos(a) * 4, -4 + Math.sin(a) * 4); g.stroke(); } }
+  g.restore();
+}
 function person(g, u, t, sel, fall = 0) {
-  const x = u.x * T, y = u.y * T, foe = UNIT[u.k].foe, z = u.k === 'brute' ? 1.5 : 1.05, moving = u.path.length > 0, ph = t * 11 + u.id;
+  const x = u.x * T, y = u.y * T, foe = UNIT[u.k].foe, z = { brute: 1.5, warlord: 2.1 }[u.k] || 1.05, moving = u.path.length > 0, ph = t * 11 + u.id;
   shade(g, x, y, 8 * z, 3.6 * z);
   if (foe && !fall) { g.strokeStyle = '#ff4a35'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, 10 * z, 5 * z, 0, 0, 7); g.stroke(); }
+  if (u.k === 'ram') return ram(g, u, x, y, t, fall);
   if (sel) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, 11 * z, 5.6 * z, 0, 0, 7); g.stroke(); }
   g.save(); g.translate(x, y - (moving ? Math.abs(Math.sin(ph)) * 1.8 : 0)); g.scale(u.dir * z, z); if (fall) g.rotate(-1.5 * Math.min(1, fall * 3));
   const leg = moving ? Math.sin(ph) * 2.6 : 0; box(g, -3.4 + leg, -5, 2.8, 5, C.dark); box(g, .8 - leg, -5, 2.8, 5, C.dark);
-  const coat = foe ? '#54303f' : u.k === 'spearman' ? '#2f5fb0' : u.k === 'archer' ? '#2b7f74' : TUNIC[u.kind] || '#b98d5b';
+  if (u.k === 'warlord') { poly(g, '#b5261b', -3, -14, -10, -2 + Math.sin(t * 5), -4, -3, 3, -14); }
+  const coat = u.k === 'bowman' ? '#6b4a2c' : u.k === 'warlord' ? '#2b2433' : foe ? '#54303f' : u.k === 'spearman' ? '#2f5fb0' : u.k === 'archer' ? '#2b7f74' : TUNIC[u.kind] || '#b98d5b';
   poly(g, coat, -5.4, -4, -4, -14, 4, -14, 5.4, -4); box(g, -4.9, -8, 9.8, 1.6, 'rgba(0,0,0,.35)');
   oval(g, '#f0c49b', 0, -17, 3.9, 4);
   if (foe) { poly(g, '#2d1b26', -4.6, -16, -4, -22, 0, -23, 4, -22, 4.6, -16, 2, -18, -3, -18); poly(g, '#e9e2cf', -4, -20, -8, -24, -5, -22); poly(g, '#e9e2cf', 4, -20, 8, -24, 5, -22); }
-  else if (u.k === 'spearman') { g.fillStyle = '#c7ccd8'; g.beginPath(); g.arc(0, -17.6, 4.7, Math.PI, 0); g.fill(); poly(g, C.flag, -1, -22, -7, -26, 1, -24); }
+  if (u.k === 'warlord') { poly(g, '#ffd23f', -4.6, -20, -4.600, -24, -2.3, -21.500, 0, -25, 2.3, -21.500, 4.6, -24, 4.6, -20); }
+  if (foe) ; else if (u.k === 'spearman') { g.fillStyle = '#c7ccd8'; g.beginPath(); g.arc(0, -17.6, 4.7, Math.PI, 0); g.fill(); poly(g, C.flag, -1, -22, -7, -26, 1, -24); }
   else if (u.k === 'archer') poly(g, '#1f6057', -5, -16, -1, -23, 5, -17); else { g.fillStyle = '#e8c877'; g.beginPath(); g.ellipse(0, -19, 6.4, 1.8, 0, 0, 7); g.fill(); g.beginPath(); g.arc(0, -19, 3.6, Math.PI, 0); g.fill(); }
   g.save(); g.translate(4, -10); g.rotate(u.busy ? -.9 + Math.sin(t * 9 + u.id) * .8 : u.k === 'spearman' ? 0 : .25);
-  if (foe) { box(g, -.9, -12, 1.9, 17, C.woodD); poly(g, '#c9ccd6', 0, -13, 7, -15, 8, -6, 0, -8); }
+  if (u.k === 'bowman') { g.strokeStyle = '#3a2417'; g.lineWidth = 1.8; g.beginPath(); g.arc(-3, 0, 9, -1.2, 1.2); g.stroke(); }
+  else if (foe) { box(g, -.9, -12, 1.9, 17, C.woodD); poly(g, '#c9ccd6', 0, -13, 7, -15, 8, -6, 0, -8); }
   else if (u.k === 'spearman') { box(g, -.8, -19, 1.6, 27, C.wood); poly(g, '#e7eaf2', -2.6, -18, 0, -26, 2.6, -18); }
   else if (u.k === 'archer') { g.strokeStyle = C.wood; g.lineWidth = 1.7; g.beginPath(); g.arc(-3, 0, 9, -1.2, 1.2); g.stroke(); }
   else if (u.busy) { box(g, -.8, -11, 1.6, 14, C.wood); if (u.kind !== 'berry') poly(g, '#c9ccd6', -4, -12, 4.5, -11, 4.5, -8, -2, -9.5); }
@@ -182,7 +193,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
         if (o.hp < o.max * .5) for (let i = 0; i < n; i++) { const f = (t * .7 + i * .37) % 1; g.globalAlpha = .5 * (1 - f); oval(g, '#3b3840', px + (i + .5) * T + Math.sin(t + i) * 4, py - 30 - f * 46, 5 + f * 9, 5 + f * 9); g.globalAlpha = 1; }
         if (o.hp < o.max || ui.bld === o.id) bar(g, px + n * T / 2, py + 4, n * T * .7, o.hp / o.max);
       }
-    } else { const hurt = t - (ui.hurt[o.id] ?? -9), kx = hurt < .15 ? (ui.push[o.id] || 0) * .09 : 0; person(g, kx ? { ...o, x: o.x + kx } : o, t, ui.sel.has(o.id)); if (o.sq) { g.font = '800 11px "Alegreya Sans",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffd23f'; g.strokeStyle = 'rgba(20,24,40,.85)'; g.lineWidth = 3; g.strokeText(o.sq, o.x * T + 10, o.y * T + 3); g.fillText(o.sq, o.x * T + 10, o.y * T + 3); } const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - (o.k === 'brute' ? 42 : 32), 18, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); }
+    } else { const hurt = t - (ui.hurt[o.id] ?? -9), kx = hurt < .15 ? (ui.push[o.id] || 0) * .09 : 0; person(g, kx ? { ...o, x: o.x + kx } : o, t, ui.sel.has(o.id)); if (o.sq) { g.font = '800 11px "Alegreya Sans",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffd23f'; g.strokeStyle = 'rgba(20,24,40,.85)'; g.lineWidth = 3; g.strokeText(o.sq, o.x * T + 10, o.y * T + 3); g.fillText(o.sq, o.x * T + 10, o.y * T + 3); } const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - ({ brute: 42, warlord: 58, ram: 38 }[o.k] || 32), o.k === 'warlord' ? 34 : 18, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); }
   }
   const dk = darkness(game);
   if (dk > 0) {
