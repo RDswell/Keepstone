@@ -1,6 +1,6 @@
 // Input, panels, saving and the frame loop.
 import { Game, BUILD, UNIT, STAGES, SHELTER, LEVELS, TECH, LOT, LANDS, SEEDS, toCode, fromCode, W, H, size, mid } from './sim.js';
-import { draw, minimap, art, T } from './draw.js';
+import { draw, minimap, icon as picture, loadArt, setThrift, T } from './draw.js';
 import { Sound } from './sound.js';
 
 const $ = i => document.getElementById(i), cv = $('map'), ctx = cv.getContext('2d'), mini = $('mini').getContext('2d');
@@ -91,7 +91,7 @@ function listen() {
   for (const e of game.events.splice(0)) {
     const fx = o => ui.fx.push({ t: time, d: .8, ...o });
     if (playing) {
-      if (e.type === 'work') sayAt(e.k, e.x, e.y, .45, .11);
+      if (e.type === 'work') { sayAt(e.k, e.x, e.y, .45, .11); if (e.k !== 'farm' && e.k !== 'berry') fx({ type: 'bits', x: e.x, y: e.y - .35, n: 3, c: { tree: '#d9b27a', rock: '#c9ccd4', ore: '#ffcf4a', build: '#d8b57e' }[e.k], d: .45 }); }
       else if (e.type === 'gain') sayAt('gain', e.x, e.y, .5, .15);
       else if (['arrow', 'hit', 'smash', 'dead', 'born', 'built'].includes(e.type)) sayAt(e.type, e.x, e.y, .8);
       else if (e.type === 'ruin') sayAt('ruin', e.x, e.y, 1.2);
@@ -172,7 +172,7 @@ function panel() {
     h = head({ tree: 'Tree', rock: 'Rock', ore: 'Gold ore', berry: 'Berry bush' }[n.k]) + `<p>${n.a} left. Gives ${{ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'food' }[n.k]}.</p><div class="row"><button class="go" data-a="send" data-n="1">Send 1 villager</button><button class="go" data-a="send" data-n="2">Send 2</button></div>`;
   }
   p.hidden = !h; p.innerHTML = h;
-  for (const c of p.querySelectorAll('[data-art]')) { const a = art(c.dataset.art), g = c.getContext('2d'), k = Math.min(118 / a.w, 112 / (size({ k: c.dataset.art }) * 32 * .62 + 62)); g.imageSmoothingQuality = 'high'; g.drawImage(a.c, 64 - a.w * k / 2, 108 - a.up * k, a.w * k, a.h * k); }
+  for (const c of p.querySelectorAll('[data-art]')) picture(c, c.dataset.art);
 }
 let sig = '', holding = false, squadSig = ''; // never redraw the panel under a finger, or the tap is lost
 $('panel').addEventListener('pointerdown', () => { holding = true; }); for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => setTimeout(() => { holding = false; }, 80));
@@ -312,11 +312,13 @@ addEventListener('keydown', e => { if (!playing) return; keys.add(e.key.toLowerC
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
 
 // ---- frame
-function resize() { vw = innerWidth; vh = innerHeight; const d = Math.min(devicePixelRatio || 1, 2.5); cv.width = vw * d; cv.height = vh * d; }
+let thrift = 0, slow = 0, calmFrames = 0; // on a slow device, drop the costliest effects first and sharpness last
+function pace(ms) { if (ms > 200) return; slow += (ms - slow) * .03; if (++calmFrames > 150 && slow > 27 && thrift < 3) { calmFrames = 0; slow = 16; setThrift(++thrift); resize(); } }
+function resize() { vw = innerWidth; vh = innerHeight; const d = Math.min(devicePixelRatio || 1, thrift > 2 ? 1.25 : 2.5); cv.width = vw * d; cv.height = vh * d; }
 addEventListener('resize', resize);
 let nextUi = 0;
 function frame(now) {
-  requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (!paused || !playing) time += dt;
+  requestAnimationFrame(frame); pace(now - last); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (!paused || !playing) time += dt;
   const k = 9 * dt / Math.sqrt(view.z), held = (a, b) => keys.has(a) || keys.has(b); if (keys.size) { view.x += k * (held('d', 'arrowright') - held('a', 'arrowleft')); view.y += k * (held('s', 'arrowdown') - held('w', 'arrowup')); clampView(); }
   if (!paused || !playing) for (let i = 0; i < (playing ? speed : 1); i++) { if (!playing) game.s.t = 30; game.step(dt); }
   listen(); shake = Math.max(0, shake - dt * 1.4); const j = calm ? 0 : shake * .16;
@@ -327,7 +329,11 @@ function frame(now) {
 function arrows() { // point at raiders outside the screen
   for (const f of game.foes) { if (!game.sees(f.x, f.y)) continue; const x = (f.x - view.x) * T * view.z, y = (f.y - view.y) * T * view.z, mx = vw / 2 - 22, my = vh / 2 - (y > 0 ? 140 : 60); if (Math.abs(x) < vw / 2 && Math.abs(y) < vh / 2) continue; const k = Math.min(mx / Math.abs(x || 1), my / Math.abs(y || 1)); ctx.save(); ctx.translate(vw / 2 + x * k, vh / 2 + y * k); ctx.rotate(Math.atan2(y, x)); ctx.fillStyle = '#e2402f'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(-8, -9); ctx.lineTo(-3, 0); ctx.lineTo(-8, 9); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
 }
-function boot(d) { resize(); chrome(false); if (d?.s) start(d.s); else { demo(); title('Keepstone', $('tText').textContent); } requestAnimationFrame(frame); }
+async function boot(d) {
+  resize(); chrome(false); $('title').classList.add('wait');
+  try { await loadArt(f => { $('tHelp').textContent = `Loading ${Math.round(f * 100)}%`; }); } catch { $('tHelp').textContent = 'The pictures did not load. Check your connection and open the game again.'; return; }
+  $('title').classList.remove('wait'); $('tHelp').textContent = 'Drag to look around, pinch to zoom, tap to choose and command.';
+  if (d?.s) start(d.s); else { demo(); title('Keepstone', $('tText').textContent); } requestAnimationFrame(frame); }
 const hot = window.claude?.hot; hot?.snapshot?.(() => playing && !game.s.over ? { s: game.s } : {});
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
 export const debug = { get game() { return game; }, get view() { return view; }, ui, world };

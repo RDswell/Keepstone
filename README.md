@@ -38,6 +38,12 @@ a friend, to play the same map again. There are four kinds of land: open meadow,
 
 Raiders break in where a wall is weakest and least covered by towers. Tap the day counter to see what is coming.
 
+## Art
+
+All pictures are made from 3D models described in code (`tools/buildings.c`, `tools/units.c`). To change one, edit its
+model and run `python3 tools/bake.py`, which rewrites `art/` and `src/atlas.js`. It needs gcc, numpy, scipy and Pillow,
+and takes a few minutes. Players need none of this.
+
 ## Test
 
     node test/play.mjs

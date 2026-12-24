@@ -28,7 +28,8 @@ Each milestone ends in a playable build. A milestone is finished when its "done 
 | 0.3 (done) | Choices | Difficulty levels, upgrades at the castle (tools, masonry, fletching, steel), a market to trade surplus | Two different build orders both win |
 | 0.4 (done) | A living map | Fog of war, four kinds of land (meadow, river, forest, highlands), ruins to search, raider camps to clear, map codes to share | Two maps play differently |
 | 0.5 (done) | Better enemies | Bowmen, rams that shrug off arrows, raiders that look for weak walls, raid forecasts, a warlord who leads the final siege | Towers alone no longer win |
-| 0.6 | Reasons to return | Challenges, best times, an endless mode, cosmetic castle styles | A second game starts within a minute of the first |
+| 0.6 (done) | A new look | Every building, plant and character modelled in 3D and rendered to sprites; flowing water, day and night light, smoke, flags, clouds | The game looks good enough to show a friend |
+| 0.7 | Reasons to return | Challenges, best times, an endless mode, cosmetic castle styles | A second game starts within a minute of the first |
 | Later | Multiplayer | Two players, sharing the same rules code | Only if single player holds up |
 
 After each milestone: play it, write down the three most boring or confusing moments, and fix those before starting the next.
@@ -37,6 +38,8 @@ After each milestone: play it, write down the three most boring or confusing mom
 
 - Plain JavaScript modules and one canvas. No build step, no dependencies.
 - `src/sim.js` is the whole rulebook and never touches the page, so it runs in Node.
-- `src/draw.js` paints a state. `src/main.js` handles input, panels and saving.
+- `src/draw.js` paints a state from the picture sheets in `art/`. It turns costly effects off by itself on slow devices.
+- `tools/` holds the 3D models and the small renderer that makes those sheets. Playing the game does not need it.
+- `src/main.js` handles input, panels and saving.
 - `src/sound.js` makes every sound in code, so there are no audio files.
 - `test/play.mjs` has six scripted players with different strategies finish whole games on each difficulty, so a balance change that breaks the game is caught.
