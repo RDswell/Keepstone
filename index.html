@@ -30,17 +30,18 @@ svg.i{width:20px;height:20px;flex:none}
 #info>div{background:var(--p);border-radius:10px;padding:6px 11px;max-width:360px}
 #clock b{font-weight:800}#clock.warn{background:var(--red)}
 #goal small{display:block;color:var(--dim);font-size:14px}
-#toast{animation:pop .25s}#toast.bad{background:var(--red)}@keyframes pop{from{transform:translateY(-8px);opacity:0}}
+#toast{pointer-events:auto;font:inherit;text-align:start}#toast{animation:pop .25s}#toast.bad{background:var(--red)}@keyframes pop{from{transform:translateY(-8px);opacity:0}}
 </style>
 <div id="top"><div id="res"></div></div>
 <div id="info"><div id="clock"></div><div id="goal"></div><div id="toast" role="status" hidden></div></div>
-<div id="side"><canvas id="mini" width="200" height="200" aria-label="Overview map, tap to jump"></canvas><div><button id="pause" aria-label="Pause">❚❚</button><button id="speed" aria-label="Game speed">1×</button></div></div>
+<div id="side"><canvas id="mini" width="200" height="200" aria-label="Overview map, tap to jump"></canvas><div><button id="pause" aria-label="Pause">❚❚</button><button id="speed" aria-label="Game speed">1×</button></div><div><button id="mute" aria-label="Sound"></button></div></div>
 
 <style>
 #dock{position:fixed;inset:auto 0 0;display:grid;justify-items:center;gap:6px;padding:8px;pointer-events:none}
 #dock>*{pointer-events:auto;width:100%;max-width:560px}
-#acts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}#acts button{background:var(--p);min-height:50px;padding:4px}
-#acts button:disabled{opacity:1;color:#8394b8}#acts button.on{background:#fff;color:var(--p)}#acts .call{background:var(--go);color:#2a2100}
+#acts{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#acts button{background:var(--p);min-height:50px;padding:4px}
+#acts button:disabled{opacity:1;color:#8394b8}#acts button.on{background:#fff;color:var(--p)}#squads{display:flex;gap:6px}#squads button{background:var(--p);min-width:64px}#squads b{color:var(--go)}
+#acts .alarm{background:var(--red)}#acts .call{background:var(--go);color:#2a2100}
 #panel{background:var(--p);border-radius:14px;padding:12px;max-height:52vh;overflow:auto;touch-action:pan-y}
 #panel header{display:flex;align-items:center;gap:10px;margin-bottom:8px}#panel h2{font-size:26px;flex:1}#panel header button{width:44px;padding:0}
 #panel p{margin:0 0 10px;color:var(--dim)}
@@ -51,7 +52,7 @@ svg.i{width:20px;height:20px;flex:none}
 .go .short{color:#a51b0c}
 .track{height:10px;border-radius:5px;background:#17233d;overflow:hidden;margin:0 0 10px}.track i{display:block;height:100%;background:var(--go)}
 </style>
-<div id="dock"><section id="panel" hidden></section><nav id="acts"><button id="bBuild">Build</button><button id="bIdle">Idle</button><button id="bArmy">Army</button><button id="bBox">Group</button></nav></div>
+<div id="dock"><section id="panel" hidden></section><div id="squads" hidden></div><nav id="acts"><button id="bBuild">Build</button><button id="bIdle">Idle</button><button id="bArmy">Army</button><button id="bBox">Group</button><button id="bBell">Bell</button></nav></div>
 
 <style>
 #title{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-align:center;padding:28px 18px 22px;background:linear-gradient(#24365af2 0,#24365acc 20%,#24365a00 42%,#24365a00 58%,#24365aee 82%)}

@@ -50,3 +50,19 @@ assert(runs.filter(r => r.end === 'won').length >= games * .6, 'a steady player 
 const a = new Game(5); for (let i = 0; i < 4000; i++) { if (i % 20 === 0) think(a); a.step(.05); }
 const b = new Game(0, JSON.parse(JSON.stringify(a.s))); for (let i = 0; i < 2000; i++) { a.step(.05); b.step(.05); }
 assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s))); console.log('Save and load: ok');
+
+// The bell: everyone gets inside, nobody is hurt there, and the same jobs carry on afterwards
+{
+  const g = new Game(22); for (let i = 0; i < 3600; i++) { if (i % 20 === 0) think(g); g.step(.05); }
+  const vs = () => g.s.units.filter(u => u.k === 'villager'), before = vs().filter(u => u.do !== 'idle').length, n = vs().length;
+  g.ring(true); for (let i = 0; i < 500; i++) g.step(.05);
+  const old = vs().slice(0, n); assert(old.every(u => u.in), 'every villager should be inside'); assert.equal(g.nearPerson({ x: 26, y: 26 }, .01), null);
+  g.addUnit('raider', 26, 33); for (let i = 0; i < 1200 && g.s.bell; i++) g.step(.05);
+  assert(!g.s.bell, 'the bell should stop by itself once raiders are gone'); assert(vs().length >= n, 'nobody should die in shelter');
+  for (let i = 0; i < 40; i++) g.step(.05); assert(vs().every(u => !u.in), 'everyone comes out'); assert(vs().filter(u => u.do !== 'idle').length >= before - 2, 'work carries on');
+  console.log('Bell: ok,', n, 'villagers');
+}
+{ // New soldiers walk to the flag
+  const g = new Game(3); g.s.res = { food: 900, wood: 900, stone: 900, gold: 900 }; const b = g.place('barracks', ...spot(g, 'barracks', 26, 26, 5), []); b.done = 1; b.hp = b.max; b.post = { x: 26, y: 31 };
+  g.train(b, 'spearman'); for (let i = 0; i < 700; i++) g.step(.05); const u = g.s.units.find(u => u.k === 'spearman'); assert(Math.hypot(u.x - 26, u.y - 31) < 2.5, 'soldier should reach the flag'); console.log('Flag: ok');
+}

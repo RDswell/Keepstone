@@ -17,7 +17,9 @@ Then open http://localhost:8000. There is nothing to install or build.
 | Choose | Tap (double tap for all of a kind) | Click, or drag a box |
 | Order | Tap the target | Right-click the target |
 | Many people | Group, then drag a box | Drag a box, Shift-click to add |
-| Shortcuts | | B build, I idle, M army, P pause, Esc cancel |
+| Squads | Choose soldiers, then Squad 1 to 3 | Ctrl+1 to 3 to set, 1 to 3 to choose |
+| Shelter villagers | Bell | H |
+| Shortcuts | | B build, I idle, M army, G group, P pause, Esc cancel |
 
 ## Test
 

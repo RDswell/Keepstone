@@ -24,6 +24,7 @@ export const STAGES = [
   { name: 'Castle', hp: 3200, time: 60, cost: { wood: 420, stone: 600, gold: 240 }, info: 'Calls the final siege. Survive it to win' },
 ];
 export const CARRY = 10;
+export const SHELTER = { castle: 20, house: 5, tower: 4 };
 const NODE = { tree: ['wood', 45], rock: ['stone', 170], ore: ['gold', 130], berry: ['food', 110] };
 const ROOM = [6, 11, 16, 16];
 
@@ -87,6 +88,7 @@ export class Game {
   get room() { return ROOM[this.s.stage] + 5 * this.s.blds.filter(b => b.k === 'house' && b.done >= 1).length; }
   get queued() { return this.s.blds.reduce((n, b) => n + (b.q?.length || 0), 0); }
   get idle() { return this.s.units.filter(u => u.k === 'villager' && u.do === 'idle'); }
+  inside(b) { return this.s.units.filter(u => u.in === b.id).length; }
   get nextRaid() { const t = this.s.t; let n = Math.floor(t / DAY); if (t % DAY >= DUSK) n++; return Math.max(1, n) * DAY + DUSK - t; }
   say(type, data) { this.events.push({ type, ...data }); if (this.events.length > 300) this.events.shift(); }
   can(cost) { return Object.entries(cost).every(([k, n]) => this.s.res[k] >= n); }
@@ -193,6 +195,23 @@ export class Game {
       else this.move([u], mid(b).x, b.y + size(b) + .5);
     }
   }
+  // ---- the bell: villagers drop everything and take shelter, then go back to what they were doing
+  ring(on = !this.s.bell) {
+    if (on === !!this.s.bell) return; this.s.bell = on; this.s.bellFoes = false; this.say(on ? 'bell' : 'clear');
+    for (const u of this.s.units) if (u.k === 'villager') { if (on) this.hide(u); else if (u.do === 'hide') this.unhide(u); }
+  }
+  hide(u) {
+    if (u.do !== 'hide') u.was = { do: u.do, at: u.at };
+    const n = {}; for (const v of this.s.units) if (v !== u && v.do === 'hide') n[v.shel] = (n[v.shel] || 0) + 1;
+    const b = this.s.blds.filter(b => SHELTER[b.k] && b.done >= 1 && (n[b.id] || 0) < SHELTER[b.k]).sort((p, q) => gap(u, rect(p)) - gap(u, rect(q)))[0] || this.castle;
+    u.do = 'hide'; u.in = 0; u.shel = b.id; u.path = this.route(u, rect(b));
+  }
+  unhide(u) {
+    const w = u.was || { do: 'idle' }, b = this.byId.get(w.at); u.was = null; u.in = 0; u.path = []; u.at = w.at;
+    if (w.do === 'build') return b?.max ? this.work([u], b) : this.after(u, null);
+    if (w.do === 'idle' || w.do === 'move' || w.do === 'attack' || !u.kind) { u.do = 'idle'; return; }
+    if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u);
+  }
   attack(us, foe) { for (const u of us) { this.leaveFarm(u); u.do = 'attack'; u.at = foe.id; u.path = []; u.re = 0; } }
   fits(k, x, y) {
     const n = BUILD[k].s;
@@ -246,12 +265,13 @@ export class Game {
       if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, 3 + Math.ceil(s.raids * .6), 1 + Math.floor(s.raids / 3)); this.say('siege'); } }
       else if (!this.foes.length) { s.over = 'won'; this.say('won'); }
     }
+    if (s.bell) { if (this.foes.length) s.bellFoes = true; else if (s.bellFoes) this.ring(false); } // danger over: back to work
     for (const b of [...s.blds]) this.stepBuilding(b, dt);
     for (const u of [...s.units]) if (u.hp > 0) this.stepUnit(u, dt);
     this.spread(dt);
-    if (s.units.some(u => u.hp <= 0)) { for (const u of s.units) if (u.hp <= 0) { this.say('dead', { x: u.x, y: u.y, foe: !!UNIT[u.k].foe }); if (UNIT[u.k].foe) s.killed++; } s.units = s.units.filter(u => u.hp > 0); this.index(); }
+    if (s.units.some(u => u.hp <= 0)) { for (const u of s.units) if (u.hp <= 0) { this.say('dead', { x: u.x, y: u.y, foe: !!UNIT[u.k].foe, k: u.k, kind: u.kind, dir: u.dir, id: u.id }); if (UNIT[u.k].foe) s.killed++; } s.units = s.units.filter(u => u.hp > 0); this.index(); }
     if (this.castle.hp <= 0) { this.castle.hp = 0; s.over = 'lost'; this.say('lost'); return; }
-    for (const b of s.blds.filter(b => b.hp <= 0)) { this.say('ruin', { x: mid(b).x, y: mid(b).y, k: b.k }); this.drop(b); }
+    for (const b of s.blds.filter(b => b.hp <= 0)) { this.say('ruin', { x: mid(b).x, y: mid(b).y, k: b.k, bx: b.x, by: b.y }); this.drop(b); }
   }
   raid() {
     const s = this.s; s.raids++; const n = s.raids, side = s.side;
@@ -268,7 +288,7 @@ export class Game {
   spread(dt) { // keep people from standing inside each other
     const us = this.s.units;
     for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) {
-      const a = us[i], b = us[j], dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > .5 || Math.abs(dy) > .5) continue;
+      const a = us[i], b = us[j]; if (a.in || b.in) continue; const dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > .5 || Math.abs(dy) > .5) continue;
       const d = Math.hypot(dx, dy) || .01; if (d > .5) continue;
       const f = (.5 - d) * dt * 2.5, ux = d < .02 ? Math.cos(i) : dx / d, uy = d < .02 ? Math.sin(i) : dy / d;
       this.nudge(a, -ux * f, -uy * f); this.nudge(b, ux * f, uy * f);
@@ -281,19 +301,19 @@ export class Game {
       b.qt += dt * (b.k === 'castle' && this.s.stage ? 1.35 : 1);
       if (b.qt >= UNIT[b.q[0]].time) {
         const k = b.q.shift(); b.qt = 0; const u = this.addUnit(k, mid(b).x + this.rnd() - .5, b.y + size(b) + .4); this.say('born', { x: u.x, y: u.y });
-        if (b.rally != null && k === 'villager') this.rally(b, u); else { u.px = u.x; u.py = u.y; }
+        if (k === 'villager' && this.s.bell) this.hide(u); else if (b.rally != null && k === 'villager') this.rally(b, u); else if (b.post) this.move([u], b.post.x + this.rnd() * 1.6 - .8, b.post.y + this.rnd() * 1.6 - .8); else { u.px = u.x; u.py = u.y; }
       }
     }
     const pow = b.k === 'tower' ? 9 : b.k === 'castle' ? 4 + 5 * this.s.stage : 0;
     if (pow && (b.cd -= dt) <= 0) {
       const c = mid(b), f = this.nearFoe(c, b.k === 'tower' ? 6.5 : 7.5);
-      if (f) { b.cd = 1; f.hp -= pow; this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
+      if (f) { b.cd = 1; f.hp -= pow + Math.min(12, this.inside(b)) * (b.k === 'tower' ? 1.5 : 1); this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
     }
   }
   rally(b, u) { if (this.s.nodes[b.rally]) this.gather([u], b.rally); else if (b.rallyKind) { u.kind = b.rallyKind; const n = this.nearNode(u.kind, b.rally % W, Math.floor(b.rally / W), u); if (n) this.toNode(u, n.key); } }
   setRally(b, key) { b.rally = +key; b.rallyKind = this.s.nodes[key]?.k; }
   nearFoe(p, r) { let best = null; for (const u of this.s.units) if (UNIT[u.k].foe && u.hp > 0) { const d = dist(u, p); if (d < r) { r = d; best = u; } } return best; }
-  nearPerson(p, r) { let best = null; for (const u of this.s.units) if (!UNIT[u.k].foe && u.hp > 0) { const d = dist(u, p); if (d < r) { r = d; best = u; } } return best; }
+  nearPerson(p, r) { let best = null; for (const u of this.s.units) if (!UNIT[u.k].foe && u.hp > 0 && !u.in) { const d = dist(u, p); if (d < r) { r = d; best = u; } } return best; }
   toDrop(u, b) {
     b ??= this.s.blds.filter(b => (b.k === 'castle' || b.k === 'store') && b.done >= 1).sort((p, q) => gap(u, rect(p)) - gap(u, rect(q)))[0];
     u.do = 'return'; u.to = b.id; u.path = this.route(u, rect(b));
@@ -310,22 +330,26 @@ export class Game {
   stepUnit(u, dt) {
     u.cd -= dt; u.busy = false;
     if (UNIT[u.k].foe) return this.stepFoe(u, dt);
-    const s = this.s;
+    const s = this.s; if (u.in && u.do !== 'hide') u.in = 0; // called out by an order
     switch (u.do) {
+      case 'hide': {
+        const b = this.byId.get(u.shel); if (!b) { u.in = 0; this.hide(u); break; }
+        if (!u.in && this.walk(u, dt)) { if (gap(u, rect(b)) < 1.6) u.in = b.id; else this.hide(u); } break;
+      }
       case 'move': if (this.walk(u, dt)) { u.do = 'idle'; } break;
       case 'gather': {
         if (!this.walk(u, dt)) break;
         const n = s.nodes[u.at]; if (!n) { if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u); break; }
         const res = NODE[n.k][0]; if (u.load !== res) { u.load = res; u.n = 0; }
         u.busy = true; u.dir = (u.at % W + .5) >= u.x ? 1 : -1;
-        if (u.cd <= 0) { u.cd = n.k === 'ore' ? 1.15 : .85; u.n++; if (--n.a <= 0) { delete s.nodes[u.at]; this.say('gone', { key: u.at }); } }
+        if (u.cd <= 0) { u.cd = n.k === 'ore' ? 1.15 : .85; u.n++; this.say('work', { x: u.x, y: u.y, k: n.k }); if (--n.a <= 0) { delete s.nodes[u.at]; this.say('gone', { key: u.at }); } }
         if (u.n >= CARRY) this.toDrop(u); break;
       }
       case 'farm': {
         const b = this.byId.get(u.at); if (!b) { u.do = 'idle'; break; }
         if (!this.walk(u, dt)) break;
         if (u.load !== 'food') { u.load = 'food'; u.n = 0; }
-        u.busy = true; if (u.cd <= 0) { u.cd = 1.05; u.n++; } if (u.n >= CARRY) this.toDrop(u); break;
+        u.busy = true; if (u.cd <= 0) { u.cd = 1.05; u.n++; this.say('work', { x: u.x, y: u.y, k: 'farm' }); } if (u.n >= CARRY) this.toDrop(u); break;
       }
       case 'return': {
         const b = this.byId.get(u.to); if (!b) { this.toDrop(u); break; }
@@ -334,7 +358,7 @@ export class Game {
       case 'build': {
         const b = this.byId.get(u.at); if (!b) { this.after(u, null); break; }
         if (!this.walk(u, dt)) break;
-        u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1;
+        u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = .65; this.say('work', { x: u.x, y: u.y, k: 'build' }); }
         if (b.done < 1) { const p = Math.min(dt / BUILD[b.k].time, 1 - b.done); b.done += p; b.hp = Math.min(b.max, b.hp + p * b.max * .9); if (b.done > .9999) { b.done = 1; this.say('built', { x: mid(b).x, y: mid(b).y, k: b.k }); this.after(u, b); } }
         else { b.hp = Math.min(b.max, b.hp + 14 * dt); if (b.hp >= b.max) this.after(u, b); } break;
       }
@@ -366,10 +390,10 @@ export class Game {
     if ((u.re = (u.re || 0) - dt) <= 0 || !u.path.length) { u.re = .7; u.path = this.route(u, { x: Math.floor(f.x), y: Math.floor(f.y), s: 1, on: true }, !!d.foe); }
     this.walk(u, dt);
   }
-  hit(u, f) { if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: f.x, ty: f.y - .4 }); else this.say('hit', { x: f.x, y: f.y }); }
+  hit(u, f) { if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: f.x, ty: f.y - .4 }); else this.say('hit', { x: f.x, y: f.y, id: f.id, dir: u.dir }); }
   smash(u, b) {
     u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1;
-    if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].dmg * (u.k === 'brute' ? 1.6 : 1); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id }); }
+    if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].dmg * (u.k === 'brute' ? 1.6 : 1); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id, k: b.k }); }
   }
   stepFoe(u, dt) {
     const p = this.nearPerson(u, u.k === 'brute' ? 1.8 : 3.2);
