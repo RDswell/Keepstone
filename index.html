@@ -60,9 +60,10 @@ svg.i{width:20px;height:20px;flex:none}
 #title h1{font-size:clamp(64px,20vw,120px);color:#fff;letter-spacing:-.01em}
 #title p{margin:6px auto 0;max-width:34ch;font-size:18px}
 #lvl{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#lvl button{min-height:46px;font-size:17px}#lvl button[aria-pressed=true]{background:#fff;color:var(--p)}#title #lvlInfo{margin:-4px auto 2px;font-size:16px}
+#codeRow{display:flex;align-items:center;gap:10px;background:var(--p);border-radius:10px;padding:4px 4px 4px 14px}#code{flex:1;font:inherit;font-size:17px;color:#fff;background:#17233d;border:0;border-radius:8px;min-height:42px;padding:0 12px;user-select:text;-webkit-user-select:text;touch-action:manipulation}#code::placeholder{color:#9fb0d3}
 #title .in{width:100%;max-width:420px;display:grid;gap:10px}#title button{min-height:54px;font-size:19px}
 </style>
 <div id="title"><div><h1 id="tHead">Keepstone</h1><p id="tText">Gather by day. Hold the wall by night. Turn a camp fire into a castle.</p></div>
-<div class="in"><div id="lvl" role="group" aria-label="Difficulty"></div><p id="lvlInfo"></p><button class="go" id="tGo">New game</button><button id="tOld" hidden>Continue</button><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
+<div class="in"><div id="lvl" role="group" aria-label="Difficulty"></div><p id="lvlInfo"></p><div id="codeRow"><label for="code">Map code</label><input id="code" maxlength="9" placeholder="Random map" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="go" id="tGo">New game</button><button id="tAgain" hidden>Same map again</button><button id="tOld" hidden>Continue</button><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
 <script type="module" src="src/main.js"></script>
 </body></html>

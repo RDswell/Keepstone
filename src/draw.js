@@ -86,16 +86,32 @@ function wall(g, w, e, s) { const x = w ? 0 : 5, x2 = e ? 32 : 27; if (!s) shade
 
 function terrain(s) { // painted once per map
   const c = document.createElement('canvas'); c.width = W * T; c.height = H * T; const g = c.getContext('2d');
-  box(g, 0, 0, c.width, c.height, '#8fae55');
+  box(g, 0, 0, c.width, c.height, ['#8fae55', '#8cb25c', '#769a50', '#a5a95f'][s.land || 0]);
+  if (s.land === 3) for (let i = 0; i < 150; i++) oval(g, i % 2 ? 'rgba(150,146,132,.35)' : 'rgba(196,182,138,.35)', rnd(i + 40) * c.width, rnd(i + 340) * c.height, 8 + rnd(i) * 34, 5 + rnd(i) * 18);
   for (let i = 0; i < 420; i++) { const x = rnd(i + s.seed) * c.width, y = rnd(i + 999 + s.seed) * c.height, r = 20 + rnd(i + 5) * 70; oval(g, ['rgba(164,190,98,.25)', 'rgba(110,146,66,.24)', 'rgba(190,196,104,.18)'][i % 3], x, y, r, r * .7); }
   const m = W / 2 * T; for (let i = 0; i < 60; i++) oval(g, 'rgba(186,160,104,.1)', m + (rnd(i) - .5) * 190, m + (rnd(i + 60) - .5) * 180, 30 + rnd(i + 7) * 30, 24 + rnd(i + 8) * 22);
   for (let i = 0; i < 2600; i++) { const x = rnd(i * 3.1) * c.width, y = rnd(i * 7.7) * c.height; g.fillStyle = i % 9 ? 'rgba(84,118,50,.5)' : ['#f3efe0', '#f2d45c', '#e58fa0'][i % 3]; if (i % 9) { g.fillRect(x, y, 1.4, 4); g.fillRect(x + 2.5, y + 1, 1.4, 3); } else g.fillRect(x, y, 2.4, 2.4); }
-  const w = Object.keys(s.water).map(Number);
-  for (const [r, f] of [[27, '#d9c98d'], [22, '#4f9fb0'], [16, '#3b87a3']]) for (const k of w) oval(g, f, (k % W + .5) * T, (Math.floor(k / W) + .5) * T, r, r);
-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5; for (const k of w) if (k % 3 === 0) { const x = (k % W + .3) * T, y = (Math.floor(k / W) + .5) * T; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 5, y - 3, x + 10, y); g.stroke(); }
+  const deep = Object.keys(s.water).map(Number), shoal = Object.keys(s.ford).map(Number), w = [...deep, ...shoal];
+  for (const [r, f] of [[31, '#d9c98d'], [27, '#4f9fb0'], [23, '#3b87a3']]) for (const k of w) oval(g, f, (k % W + .5) * T, (Math.floor(k / W) + .5) * T, r, r);
+  for (const k of shoal) oval(g, '#8fc3b4', (k % W + .5) * T, (Math.floor(k / W) + .5) * T, 23, 23);
+  for (const k of shoal) for (let i = 0; i < 3; i++) { const x = (k % W + rnd(k + i)) * T, y = (Math.floor(k / W) + rnd(k + i + 7)) * T; oval(g, 'rgba(40,80,80,.35)', x, y + 1.5, 5, 3.4); oval(g, i % 2 ? '#c9c5b4' : '#b2ad9c', x, y, 4.6, 3); }
+  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.5; for (const k of deep) if (k % 3 === 0) { const x = (k % W + .3) * T, y = (Math.floor(k / W) + .5) * T; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 5, y - 3, x + 10, y); g.stroke(); }
   return c;
 }
-let ground, groundFor, glow;
+const RELIC = {
+  ruin(g) { shade(g, 34, -10, 38, 16); oval(g, '#b9b39f', 32, -26, 28, 20); for (let i = 0; i < 9; i++) box(g, 10 + rnd(i) * 40, -40 + rnd(i + 9) * 30, 8, 5, i % 2 ? '#a39d8b' : '#cfc9b6'); for (const [x, y, h] of [[6, -34, 34], [46, -36, 22], [8, -8, 16], [48, -8, 30]]) { box(g, x, y - h, 9, h, C.stone); box(g, x + 6, y - h, 3, h, C.stoneD); box(g, x - 1.5, y - 4, 12, 4, C.stoneDD); poly(g, '#efebdf', x, y - h, x + 3, y - h - 4, x + 6, y - h + 1, x + 9, y - h - 2, x + 9, y - h + 3, x, y - h + 3); oval(g, '#6f9a55', x + 2, y - 3, 3, 4); } },
+  chest(g) { box(g, 22, -28, 20, 12, C.wood); poly(g, '#b27c49', 22, -28, 24, -34, 40, -34, 42, -28); box(g, 22, -28, 20, 2, C.dark); box(g, 30, -30, 4, 6, '#ffd23f'); },
+  camp(g) { shade(g, 34, -12, 44, 22); oval(g, '#8d7350', 32, -28, 38, 27); for (let i = 0; i < 13; i++) { const a = 3.2 + i * .24; poly(g, C.woodD, 30 + Math.cos(a) * 38, -26 + Math.sin(a) * 27, 33 + Math.cos(a) * 38, -46 + Math.sin(a) * 27, 36 + Math.cos(a) * 38, -26 + Math.sin(a) * 27); } tent(g, 2, -30, 30, 28, '#5a3245', '#40202f'); tent(g, 34, -34, 32, 30, '#5a3245', '#40202f'); box(g, 31, -72, 2.5, 40, C.woodD); poly(g, '#2d1b26', 33, -72, 50, -66, 33, -58); oval(g, '#e9e2cf', 39, -66, 2.6, 2.6); for (let i = 0; i < 5; i++) oval(g, C.stoneDD, 32 + Math.cos(i * 1.3) * 8, -12 + Math.sin(i * 1.3) * 4, 2.6, 2); poly(g, '#ff9b2f', 26, -12, 29, -22, 32, -17, 35, -25, 38, -12); },
+  camp0(g) { oval(g, '#8d7350', 32, -28, 36, 25); oval(g, '#4a4038', 32, -26, 15, 9); for (let i = 0; i < 6; i++) box(g, 14 + rnd(i) * 34, -44 + rnd(i + 4) * 32, 12, 3, C.woodD); },
+};
+const relic = k => sprite('r-' + k, 64, 110, 16, RELIC[k]);
+let mist, mistG, mistD, mistA;
+function fogImage(game, first) { // one pixel per tile, eased over time; the browser smooths it when it is blown up
+  if (!mist) { mist = document.createElement('canvas'); mist.width = W; mist.height = H; mistG = mist.getContext('2d'); mistD = mistG.createImageData(W, H); mistA = new Float32Array(W * H).fill(255); for (let i = 0; i < W * H; i++) { mistD.data[i * 4] = 27; mistD.data[i * 4 + 1] = 39; mistD.data[i * 4 + 2] = 66; } }
+  for (let i = 0; i < W * H; i++) { const to = game.vis[i] ? 0 : game.s.fog[i] ? 92 : 255; mistA[i] = first ? to : mistA[i] + (to - mistA[i]) * .12; mistD.data[i * 4 + 3] = mistA[i]; }
+  mistG.putImageData(mistD, 0, 0); return mist;
+}
+let ground, groundFor, glow, fogFor;
 function light(g, x, y, r, a) {
   if (!glow) { glow = document.createElement('canvas'); glow.width = glow.height = 128; const q = glow.getContext('2d'), f = q.createRadialGradient(64, 64, 0, 64, 64, 64); f.addColorStop(0, 'rgba(255,190,90,1)'); f.addColorStop(.4, 'rgba(255,150,60,.4)'); f.addColorStop(1, 'rgba(255,120,40,0)'); q.fillStyle = f; q.fillRect(0, 0, 128, 128); }
   g.globalAlpha = a; g.drawImage(glow, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1;
@@ -130,16 +146,21 @@ export function darkness(g) { const c = g.clock; return c < DUSK - 6 ? (g.day > 
 // view: {x,y,z} centre in tiles and zoom. ui: selection, ghost, effects
 export function draw(ctx, w, h, dpr, game, view, ui, t) {
   const s = game.s, g = ctx, z = view.z * dpr;
-  g.setTransform(1, 0, 0, 1, 0, 0); box(g, 0, 0, w * dpr, h * dpr, '#577338');
+  g.setTransform(1, 0, 0, 1, 0, 0); box(g, 0, 0, w * dpr, h * dpr, s.fog ? '#1b2742' : '#577338');
   if (groundFor !== s.seed + ':' + Object.keys(s.water).length) { ground = terrain(s); groundFor = s.seed + ':' + Object.keys(s.water).length; }
   g.setTransform(z, 0, 0, z, w * dpr / 2 - view.x * T * z, h * dpr / 2 - view.y * T * z);
   g.drawImage(ground, 0, 0);
   const vx = w / view.z / 2 / T + 2, vy = h / view.z / 2 / T, seen = (x, y) => Math.abs(x - view.x) < vx + 2 && y > view.y - vy - 2 && y < view.y + vy + 7;
   const put = (sp, x, y, a = 1) => { g.globalAlpha = a; g.drawImage(sp.c, x * T - 12, y * T - sp.up, sp.w, sp.h); g.globalAlpha = 1; };
   const list = [];
-  for (const k in s.nodes) { const x = k % W, y = Math.floor(k / W); if (seen(x, y)) list.push([y + 1, 0, s.nodes[k], x, y, k]); }
+  for (const k in s.nodes) { const x = k % W, y = Math.floor(k / W); if (seen(x, y) && game.known(k)) list.push([y + 1, 0, s.nodes[k], x, y, k]); }
   for (const b of s.blds) if (seen(b.x + size(b) / 2, b.y + size(b))) list.push([b.k === 'farm' ? b.y : b.y + size(b) - .1, 1, b]);
-  for (const u of s.units) if (!u.in && seen(u.x, u.y)) list.push([u.y, 2, u]);
+  for (const u of s.units) if (!u.in && seen(u.x, u.y) && (!UNIT[u.k].foe || game.sees(u.x, u.y))) list.push([u.y, 2, u]);
+  for (const o of s.sites) if (seen(o.x + 1, o.y + 2)) {
+    put(relic(o.k === 'camp' ? (o.done ? 'camp0' : 'camp') : 'ruin'), o.x, o.y + 2);
+    if (o.k === 'ruin' && !o.done) { put(relic('chest'), o.x, o.y + 2); const f = (t * .6) % 1; g.globalAlpha = 1 - f; g.strokeStyle = '#ffe58a'; g.lineWidth = 2; g.beginPath(); g.ellipse((o.x + 1) * T, (o.y + 1.3) * T, 12 + 22 * f, 6 + 11 * f, 0, 0, 7); g.stroke(); g.globalAlpha = 1; }
+    if (ui.site === o.id) { g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.strokeRect(o.x * T - 4, o.y * T - 4, 2 * T + 8, 2 * T + 8); }
+  }
   list.sort((a, b) => a[0] - b[0]);
   for (const [, kind, o, x, y, k] of list) {
     if (kind === 0) {
@@ -170,6 +191,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     for (const b of s.blds) if (b.done >= 1 && !['farm', 'wall', 'store'].includes(b.k)) { const c = mid(b), f = .9 + Math.sin(t * 7 + b.id) * .06; light(g, c.x * T, c.y * T - (b.k === 'tower' ? 40 : 14), (b.k === 'castle' ? 170 : b.k === 'tower' ? 90 : 62) * f, dk * (b.k === 'castle' ? .42 : .3)); }
     g.globalCompositeOperation = 'source-over';
   }
+  if (s.fog) { const first = fogFor !== s; fogFor = s; g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(fogImage(game, first), 0, 0, W * T, H * T); }
   for (const e of ui.fx) { // short-lived effects
     const f = (t - e.t) / e.d; if (f < 0 || f > 1) continue;
     if (e.type === 'arrow') { const x = e.x + (e.tx - e.x) * f, y = e.y + (e.ty - e.y) * f - Math.sin(f * 3.14) * .5, a = Math.atan2(e.ty - e.y - Math.cos(f * 3.14) * 1.5, e.tx - e.x); g.save(); g.translate(x * T, y * T); g.rotate(a); box(g, -7, -.8, 14, 1.7, '#f6ead0'); poly(g, C.dark, 7, -2.4, 11, 0, 7, 2.4); g.restore(); }
@@ -196,10 +218,13 @@ function scaffold(g, x, y, w, h) { g.strokeStyle = '#8a5d34'; g.lineWidth = 2.4;
 export function minimap(g, n, game, view, vw, vh, ping) {
   const s = game.s, k = n / W, dot = (x, y, r, c) => { g.fillStyle = c; g.fillRect(x * k - (r - 1) * k / 2, y * k - (r - 1) * k / 2, r * k, r * k); };
   box(g, 0, 0, n, n, '#8fae55');
+  for (const q in s.ford) dot(q % W, Math.floor(q / W), 1.3, '#a5d3c4');
   for (const q in s.water) dot(q % W, Math.floor(q / W), 1.3, '#4f9fb0');
   for (const q in s.nodes) dot(q % W, Math.floor(q / W), 1.1, { tree: '#2c6650', rock: '#d3d4da', ore: '#ffd23f', berry: '#d6263f' }[s.nodes[q].k]);
+  if (s.fog && mist) { g.imageSmoothingEnabled = true; g.drawImage(mist, 0, 0, n, n); }
+  for (const o of s.sites) if (o.found && !o.done) { g.fillStyle = '#fff'; g.beginPath(); g.arc((o.x + 1) * k, (o.y + 1) * k, 7, 0, 7); g.fill(); g.fillStyle = o.k === 'camp' ? '#8a1f3a' : '#e0a100'; g.beginPath(); g.arc((o.x + 1) * k, (o.y + 1) * k, 5, 0, 7); g.fill(); }
   for (const b of s.blds) { g.fillStyle = b.k === 'castle' ? '#fff' : '#2c4570'; g.fillRect(b.x * k, b.y * k, size(b) * k, size(b) * k); }
-  for (const u of s.units) dot(u.x, u.y, UNIT[u.k].foe ? 2.6 : 1.4, UNIT[u.k].foe ? '#ff2d1a' : '#fff');
+  for (const u of s.units) if (!UNIT[u.k].foe || game.sees(u.x, u.y)) dot(u.x, u.y, UNIT[u.k].foe ? 2.6 : 1.4, UNIT[u.k].foe ? '#ff2d1a' : '#fff');
   if (ping) { g.strokeStyle = '#ff2d1a'; g.lineWidth = n / 50; g.beginPath(); g.arc(ping.x * k, ping.y * k, n * .04 + n * .1 * ping.f, 0, 7); g.stroke(); }
   const ww = vw / view.z / T, wh = vh / view.z / T; g.strokeStyle = '#fff'; g.lineWidth = n / 80; g.strokeRect((view.x - ww / 2) * k, (view.y - wh / 2) * k, ww * k, wh * k);
 }

@@ -1,7 +1,7 @@
 // A scripted player finishes whole games so we notice when a change breaks the balance.
 //   node test/play.mjs [games]
 import assert from 'node:assert';
-import { Game, BUILD, LEVELS, W } from '../src/sim.js';
+import { Game, BUILD, LEVELS, LANDS, W, H, toCode, fromCode } from '../src/sim.js';
 
 function spot(g, k, cx, cy, from = 4) {
   for (let r = from; r < 16; r++) for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283, x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r);
@@ -14,6 +14,7 @@ const STYLES = {
   builder: { towers: 13, army: 0, tech: ['arrows', 'masonry', 'tools'] },   // stone and arrows, no soldiers
   warlord: { towers: 1, army: 2.6, tech: ['steel', 'tools'] },              // almost no towers
   trader: { towers: 5, army: 1.3, trade: true, tech: ['tools', 'arrows'] }, // never mines gold
+  hunter: { towers: 4, army: 1.7, hunt: true, tech: ['steel', 'tools', 'arrows'] }, // clears the raider camps
   slow: { towers: 6, army: 1.2, slow: true, tech: ['tools', 'arrows'] },    // looks at the game every 8 seconds, like a new player
 };
 function think(g, st = STYLES.steady) {
@@ -21,13 +22,17 @@ function think(g, st = STYLES.steady) {
   const sites = s.blds.filter(b => b.done < 1).length, c = W / 2;
   const put = k => { if (sites < 2 && g.can(BUILD[k].cost)) { const p = spot(g, k, c, c, k === 'tower' ? 4 : 5); if (p) return g.place(k, ...p); } };
   const jobs = { berry: 0, tree: 0, rock: 0, ore: 0, farm: 0 }; for (const u of v) if (u.do !== 'idle' && u.kind) jobs[u.kind]++;
-  for (const u of g.idle) {
+  for (const u of g.idle) if (u.id !== g.scout || g.leg >= 22) {
     const want = [['farm', .3], ['berry', .2], ['tree', .38], ['rock', s.stage ? .28 : .1], ['ore', s.stage > 1 && !st.trade ? .14 : 0]].sort((a, b) => jobs[a[0]] / (a[1] + .001) - jobs[b[0]] / (b[1] + .001));
     for (const [k] of want) {
       if (k === 'farm') { const f = s.blds.find(b => b.k === 'farm' && b.done >= 1 && !b.w); if (f) { g.farm(u, f); jobs.farm++; break; } continue; }
       const t = g.nearNode(k, c, c, u, null, 24); if (t) { u.kind = k; g.toNode(u, t.key); jobs[k]++; break; }
     }
   }
+  // One villager walks two rings around the town, as a curious player would
+  if (g.s.t > 50 && !g.scout) { g.scout = (v.find(u => u.do === 'idle') || v[0])?.id; g.leg = 0; }
+  const sc = g.byId.get(g.scout); if (sc && sc.hp > 0 && g.leg < 22 && sc.do !== 'move') { const o = s.sites.find(o => o.k === 'ruin' && o.found && !o.done), a = g.leg * .628, d = g.leg < 10 ? 14 : 20; if (o && !o.tried) { o.tried = 1; g.move([sc], o.x + 1, o.y + 1.3); } else { g.leg++; g.move([sc], c + Math.cos(a) * d, c + Math.sin(a) * d); } }
+  if (st.hunt && army >= 8 && !g.foes.length && g.clock < 45) { const o = s.sites.find(o => o.k === 'camp' && o.found && !o.done), gs = o && g.guards(o); if (gs?.length) s.units.filter(u => ['spearman', 'archer'].includes(u.k) && u.do === 'idle').forEach((u, i) => g.attack([u], gs[i % gs.length])); }
   if (v.length < (st.slow ? 15 : 22) && g.castle.q.length < 1) g.train(g.castle, 'villager');
   if (g.room - g.people.length - g.queued < 3 && !s.blds.some(b => b.k === 'house' && b.done < 1)) put('house');
   if (n('farm') < Math.min(7, v.length / 3)) put('farm');
@@ -48,17 +53,21 @@ function play(seed, bot, lvl = 1, limit = 60 * 60) {
     for (const e of g.events) if (e.type === 'stage') log.push((g.s.t / 60).toFixed(1)); g.events.length = 0;
     for (const k in g.s.res) assert(g.s.res[k] >= 0, k + ' went negative');
   }
-  return { seed, end: g.s.over || 'timeout', min: +(g.s.t / 60).toFixed(1), stages: log.join(' / '), raids: g.s.raids, killed: g.s.killed, people: g.people.length, slowest: +ms.toFixed(1) };
+  return { seed, land: g.s.land, quelled: g.s.quelled, ruins: g.s.sites.filter(o => o.k === 'ruin' && o.done).length, end: g.s.over || 'timeout', min: +(g.s.t / 60).toFixed(1), stages: log.join(' / '), raids: g.s.raids, killed: g.s.killed, people: g.people.length, slowest: +ms.toFixed(1) };
 }
-const games = +process.argv[2] || 6, table = {}, wins = {};
+// The same number of maps from each kind of land
+const pool = LANDS.map((_, l) => { const a = []; for (let n = 11; a.length < 20; n += 7919) if (new Game(n).s.land === l) a.push(n); return a; });
+const games = +process.argv[2] || 4, table = {}, wins = {}, all = [];
 for (const st in STYLES) { table[st] = {}; LEVELS.forEach((l, i) => {
-  const r = Array.from({ length: games }, (_, k) => play((k + 1) * 11, st, i)), w = r.filter(x => x.end === 'won'), avg = f => (r.reduce((a, x) => a + f(x), 0) / games).toFixed(1);
+  const r = Array.from({ length: games }, (_, k) => play(pool[k % 4][Math.floor(k / 4)], st, i)), w = r.filter(x => x.end === 'won'), _ = all.push(...r.map(x => ({ ...x, st, lvl: i }))), avg = f => (r.reduce((a, x) => a + f(x), 0) / games).toFixed(1);
   wins[st + i] = w.length / games; table[st][l.name] = `${w.length}/${games} won, ${avg(x => x.min)} min, ${avg(x => x.raids)} raids`;
 }); }
 console.table(table);
+console.table(Object.fromEntries(LANDS.map((l, i) => { const r = all.filter(x => x.land === i && x.lvl === 1), a = f => r.length ? +(r.reduce((n, x) => n + f(x), 0) / r.length).toFixed(1) : 0; return [l.name, { games: r.length, won: r.filter(x => x.end === 'won').length, minutes: a(x => x.min), keepAt: a(x => +(x.stages.split(' / ')[1] || x.min)), ruins: a(x => x.ruins), camps: a(x => x.quelled) }]; })));
 const passive = play(3, null, 0); console.log('Doing nothing on easy:', passive.end, 'at', passive.min, 'min');
 assert(passive.end === 'lost', 'doing nothing should lose');
 for (const st in STYLES) { assert(wins[st + 0] >= .8, st + ' should win on easy'); assert(wins[st + 1] >= .5, st + ' should usually win on normal'); }
+assert(all.every(r => r.end !== 'timeout'), 'no game may drag on for an hour: ' + JSON.stringify(all.find(r => r.end === 'timeout')));
 assert(Object.keys(STYLES).some(st => wins[st + 2] > 0), 'hard must be possible'); assert(wins.slow2 < wins.slow0, 'hard should be harder than easy');
 // A saved game must carry on exactly like the original
 const a = new Game(5); for (let i = 0; i < 4000; i++) { if (i % 20 === 0) think(a); a.step(.05); }
@@ -83,4 +92,20 @@ assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s)
 { // Trading in circles must never make a profit, and a save from 0.2 must still load
   const g = new Game(1); g.s.res.gold = 100; for (let i = 0; i < 40; i++) { const w = g.s.res.wood; if (!g.trade('wood', true)) break; g.trade('wood'); assert.equal(g.s.res.wood, w); } assert(g.s.res.gold < 100); for (const k in g.s.res) assert(g.s.res[k] >= 0);
   const old = JSON.parse(JSON.stringify(new Game(1).s)); for (const k of ['lvl', 'tech', 'study', 'price']) delete old[k]; const o = new Game(0, old); for (let i = 0; i < 200; i++) o.step(.05); assert.equal(o.level.name, 'Normal'); console.log('Market and old saves: ok');
+}
+{ // Slow brutes in a crowd must still get across a ford
+  let g, n = 1; do g = new Game(n++); while (!LANDS[g.s.land].river); const k = +Object.keys(g.s.ford)[8]; for (let i = 0; i < 6; i++) g.addUnit('brute', k % W + .5 + i * .05, Math.floor(k / W) + .5);
+  const far = () => Math.max(...g.foes.map(f => Math.hypot(f.x - 26, f.y - 26))), d = far(); for (let i = 0; i < 400; i++) g.step(.05); assert(far() < d - 5, 'brutes jammed in the ford'); console.log('Fords: ok');
+}
+{ // Every map must be fair: resources near home, raiders can arrive, sites can be reached, codes round-trip
+  const lands = [0, 0, 0, 0];
+  for (let n = 0; n < 200; n++) {
+    const seed = n * 15731 % 3200000, g = new Game(seed), c = W / 2; lands[g.s.land]++; assert.equal(fromCode(toCode(seed)), seed);
+    const near = k => Object.entries(g.s.nodes).filter(([i, o]) => o.k === k && Math.hypot(i % W - c, Math.floor(i / W) - c) < 14).length;
+    assert(near('berry') >= 4 && near('rock') >= 2 && near('ore') >= 2 && near('tree') >= 18, `map ${toCode(seed)} is short of something near home`);
+    for (const p of [[26, 1.5], [50.5, 26], [26, 50.5], [1.5, 26], [10, 1.5], [50.5, 42]]) assert(g.route({ x: p[0], y: p[1] }, { x: c - 2, y: c - 2, s: 4 }, true).ok, `raiders are stuck on ${toCode(seed)}`);
+    for (const o of g.s.sites) assert(g.route(g.s.units[0], { x: o.x, y: o.y, s: 2, on: true }).ok, `a ${o.k} is sealed off on ${toCode(seed)}`);
+    assert(g.s.sites.length >= 4, 'too few sites'); assert(!g.foes.length, 'guards are not a raid');
+  }
+  assert.equal(JSON.stringify(new Game(77).s), JSON.stringify(new Game(77).s)); console.log('200 maps: ok, lands', lands.join(' '));
 }

@@ -30,6 +30,17 @@ export const LEVELS = [
   { name: 'Normal', size: 1.15, hp: 1, gift: 0, info: 'A fair fight if you plan ahead' },
   { name: 'Hard', size: 1.75, hp: 1.15, gift: 0, info: 'Big raids. Every day counts' },
 ];
+// Four kinds of country. The map code decides which one you get, and where everything lies.
+export const LANDS = [
+  { name: 'Open meadow', info: 'Room to build, but raiders have a clear run', near: [26, 28, 22], woods: 12, lakes: 2, berry: 7, rock: 6 },
+  { name: 'River valley', info: 'Water slows raiders. Watch the fords', near: [22, 26, 20], woods: 11, lakes: 0, river: true, berry: 7, rock: 6 },
+  { name: 'Deep forest', info: 'Wood everywhere, little stone near home', near: [38, 40, 36], woods: 27, lakes: 1, berry: 9, rock: 3 },
+  { name: 'Highlands', info: 'Rich in stone and gold, short of wood', near: [16, 15, 0], woods: 4, lakes: 1, berry: 5, rock: 9, crags: 6 },
+];
+const ABC = 'BCDFGHJKLMNPQRSTVWXZ';
+export const toCode = n => { let c = ''; for (let i = 0; i < 5; i++) { c = ABC[n % 20] + c; n = Math.floor(n / 20); } return c; };
+export const fromCode = t => { const c = t.toUpperCase().replace(/[^A-Z]/g, ''); return c.length === 5 && [...c].every(l => ABC.includes(l)) ? [...c].reduce((n, l) => n * 20 + ABC.indexOf(l), 0) : null; };
+export const SEEDS = 20 ** 5;
 export const TECH = {
   tools: { name: 'Better tools', info: 'Villagers gather 20% faster', cost: [{ food: 90, wood: 90 }, { wood: 160, gold: 60 }] },
   masonry: { name: 'Masonry', info: 'Buildings 25% tougher, faster repairs', cost: [{ wood: 60, stone: 90 }, { stone: 200, gold: 50 }] },
@@ -56,7 +67,8 @@ export class Game {
     this.events = [];
     if (saved) this.s = saved; else this.fresh(seed ?? 1, lvl);
     this.s.tech ??= { tools: 0, masonry: 0, arrows: 0, steel: 0 }; this.s.study ??= null; this.s.price ??= { ...PRICE }; // saves from before 0.3
-    this.index();
+    this.s.ford ??= {}; this.s.sites ??= []; this.s.quelled ??= 0; // and before 0.4, which also had no fog
+    this.vis = new Uint8Array(W * H); this.index(); this.look();
   }
   rnd() { // small seeded generator, so a map can be replayed
     let t = this.s.rng = (this.s.rng + 0x6D2B79F5) | 0;
@@ -66,9 +78,10 @@ export class Game {
   get level() { return LEVELS[this.s.lvl] || { name: 'Normal', size: 1, hp: 1 }; }
   fresh(seed, lvl) {
     const s = this.s = { v: 1, lvl, seed, rng: seed * 7919 | 0, t: 0, nid: 1, stage: 0, up: null, over: null, siege: null, raids: 0, side: 0,
-      res: { food: 120, wood: 120, stone: 30, gold: 0 }, nodes: {}, water: {}, units: [], blds: [], killed: 0, gathered: 0 };
+      ford: {}, sites: [], quelled: 0, fog: Array(W * H).fill(0), res: { food: 120, wood: 120, stone: 30, gold: 0 }, nodes: {}, water: {}, units: [], blds: [], killed: 0, gathered: 0 };
     for (const k of ['food', 'wood', 'stone']) s.res[k] += LEVELS[lvl].gift;
     s.side = Math.floor(this.rnd() * 4);
+    const land = LANDS[s.land = Math.floor(this.rnd() * LANDS.length)];
     const c = W / 2, r = (a, b) => a + this.rnd() * (b - a);
     const blob = (kind, ang, d, n, spread) => {
       const cx = c + Math.cos(ang) * d, cy = c + Math.sin(ang) * d;
@@ -81,14 +94,70 @@ export class Game {
       }
     };
     const a0 = r(0, 6.28);
-    for (let i = 0; i < 2; i++) blob('water', a0 + 1 + i * 3.1, r(16, 19), 34, 4);
+    if (land.river) this.river(a0 + r(.5, 5.5), r(11, 13));
+    for (let i = 0; i < land.lakes; i++) blob('water', a0 + 1 + i * 3.1, r(16, 19), 34, 4);
     // Near the camp: a little of everything. Further out: richer patches worth a storehouse.
-    blob('berry', a0, 7.5, 7, 2); blob('rock', a0 + 2.1, 9, 6, 2.2); blob('ore', a0 + 4.1, 11, 4, 1.8);
-    blob('tree', a0 + 1, 9.5, 26, 4); blob('tree', a0 + 3.2, 10, 28, 4.5); blob('tree', a0 + 5.2, 10, 22, 4);
-    for (let i = 0; i < 12; i++) blob('tree', r(0, 6.28), r(15, 25), 20, 4);
+    blob('berry', a0, 7.5, land.berry, 2); blob('rock', a0 + 2.1, 9, land.rock, 2.2); blob('ore', a0 + 4.1, 11, 4, 1.8);
+    [1, 3.2, 5.2].forEach((a, i) => blob('tree', a0 + a, 10, land.near[i], 4.2));
+    for (let i = 0; i < (land.crags || 0); i++) blob(i % 3 ? 'rock' : 'ore', r(0, 6.28), r(14, 23), i % 3 ? 9 : 5, 2.6);
+    for (let i = 0; i < land.woods; i++) blob('tree', r(0, 6.28), r(15, 25), 20, 4);
     blob('rock', a0 + .6, 18, 8, 2.5); blob('rock', a0 + 3.6, 19, 8, 2.5); blob('ore', a0 + 2.6, 18, 6, 2); blob('ore', a0 + 5.6, 19, 6, 2);
+    for (const [k, least] of [['berry', 5], ['rock', 3], ['ore', 3], ['tree', 20]]) for (let n = 0; n < 40; n++) { // top up whatever the land left short near home
+      let have = 0; for (const q in s.nodes) if (s.nodes[q].k === k && Math.hypot(q % W - c, Math.floor(q / W) - c) < 13) have++; if (have >= least) break; blob(k, r(0, 6.28), r(7, 10), 2, 1.5);
+    }
     s.blds.push({ id: s.nid++, k: 'castle', x: c - 2, y: c - 2, hp: 700, max: 700, done: 1, cd: 0, q: [], qt: 0 });
     for (let i = 0; i < 4; i++) this.addUnit('villager', c - 1.5 + i, c + 2.6);
+    this.settle(a0);
+    this.index();
+    // Raiders must be able to walk in from every side, whatever the land did
+    for (let side = 0; side < 4; side++) for (const off of [12, 26, 40]) {
+      const [x, y] = [[off, 1.5], [W - 1.5, off], [off, H - 1.5], [1.5, off]][side]; if (this.route({ x, y }, { x: c - 2, y: c - 2, s: 4 }).ok) continue;
+      for (let i = 0; i <= 60; i++) for (const d of [0, 1]) { const px = Math.floor(x + (c - x) * i / 60) + d, py = Math.floor(y + (c - y) * i / 60), k = id(px, py); if (!inMap(px, py)) continue; delete s.nodes[k]; if (s.water[k]) { delete s.water[k]; s.ford[k] = 1; } }
+    }
+  }
+  river(ang, off) { // crosses the whole map beside the camp, shallow in two places and along the map edge
+    const s = this.s, c = W / 2, nx = Math.cos(ang), ny = Math.sin(ang), w1 = this.rnd() * 6, f1 = -13 + this.rnd() * 9, f2 = 5 + this.rnd() * 9;
+    for (let t = -45; t < 45; t += .4) {
+      const o = off + Math.sin(t * .16 + w1) * 2.4, cx = c + nx * o - ny * t, cy = c + ny * o + nx * t, shallow = Math.abs(t - f1) < 1.6 || Math.abs(t - f2) < 1.6;
+      for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) { const px = Math.floor(cx + x), py = Math.floor(cy + y), k = id(px, py); if (Math.hypot(x, y) > 1.7 || !inMap(px, py)) continue; if (shallow || px < 3 || py < 3 || px >= W - 3 || py >= H - 3) { s.ford[k] = 1; delete s.water[k]; } else if (!s.ford[k]) s.water[k] = 1; }
+    }
+    for (const k in s.ford) delete s.water[k];
+  }
+  settle(a0) { // ruins to search and raider camps to clear
+    const s = this.s, c = W / 2;
+    ['ruin', 'camp', 'ruin', 'camp', 'ruin'].forEach((k, i) => {
+      for (let n = 0; n < 60; n++) {
+        const a = a0 + .5 + i * 1.257 + (this.rnd() - .5) * .9, d = k === 'camp' ? 18 + this.rnd() * 4 : 14 + this.rnd() * 8, x = Math.round(c + Math.cos(a) * d) - 1, y = Math.round(c + Math.sin(a) * d) - 1;
+        if (x < 4 || y < 4 || x > W - 6 || y > H - 6) continue; let wet = 0; for (let q = -2; q < 4; q++) for (let p = -2; p < 4; p++) if (s.water[id(x + p, y + q)] || s.ford[id(x + p, y + q)]) wet++; if (wet) continue;
+        const m = k === 'camp' ? 2 : 1; for (let q = -m; q < 2 + m; q++) for (let p = -m; p < 2 + m; p++) delete s.nodes[id(x + p, y + q)];
+        // a trodden path, so a site is never sealed inside a wood
+        for (let j = 0; j < 30; j++) { const px = Math.floor(x + 1 + (c - x - 1) * j / 40), py = Math.floor(y + 1 + (c - y - 1) * j / 40); if (s.nodes[id(px, py)]?.k === 'tree') { delete s.nodes[id(px, py)]; delete s.nodes[id(px + 1, py)]; } }
+        const o = { id: s.nid++, k, x, y, loot: k === 'camp' ? 'hoard' : ['gold', 'people', 'stone'][i / 2], done: false, found: false }; s.sites.push(o);
+        if (k === 'camp') { const g = Math.max(2, Math.round(3 * this.level.size)); for (let j = 0; j <= g; j++) { const u = this.addUnit(j < g ? 'raider' : 'brute', x + 1 + Math.cos(j * 2.1) * 1.6, y + 1 + Math.sin(j * 2.1) * 1.4); u.home = o.id; } }
+        break;
+      }
+    });
+  }
+  // ---- what the player can see. fog: 1 where you have ever been, vis: 1 where someone is looking now
+  look() {
+    const s = this.s; if (!s.fog) { this.vis.fill(1); return; } this.vis.fill(0);
+    const eye = (x, y, r) => { for (let q = Math.max(0, Math.floor(y - r)); q <= Math.min(H - 1, y + r); q++) for (let p = Math.max(0, Math.floor(x - r)); p <= Math.min(W - 1, x + r); p++) if ((p + .5 - x) ** 2 + (q + .5 - y) ** 2 < r * r) { this.vis[id(p, q)] = 1; s.fog[id(p, q)] = 1; } };
+    for (const b of s.blds) { const m = mid(b); eye(m.x, m.y, b.done < 1 ? 3 : { castle: 13.5, tower: 9, wall: 3 }[b.k] || 6); }
+    for (const u of s.units) if (!UNIT[u.k].foe && !u.in) eye(u.x, u.y, 6);
+    for (const o of s.sites) {
+      if (!o.found && this.vis[id(o.x + 1, o.y + 1)]) { o.found = true; this.say('found', { k: o.k, x: o.x + 1, y: o.y + 1 }); }
+      if (o.done) continue; const c = { x: o.x + 1, y: o.y + 1 };
+      if (o.k === 'camp' ? !s.units.some(u => u.home === o.id) : this.nearPerson(c, 1.9)) this.claim(o);
+    }
+  }
+  sees(x, y) { x = Math.floor(x); y = Math.floor(y); return inMap(x, y) && !!this.vis[id(x, y)]; }
+  known(k) { return !this.s.fog || !!this.s.fog[k]; }
+  guards(o) { return this.s.units.filter(u => u.home === o.id); }
+  claim(o) {
+    const r = this.s.res, at = { x: o.x + 1, y: o.y + 1 }; o.done = true; let n = 0;
+    if (o.loot === 'gold') r.gold += n = 70; if (o.loot === 'stone') r.stone += n = 120; if (o.loot === 'people') for (let i = 0; i < n + 2 && i < 2; i++) { const u = this.addUnit('villager', at.x + i - .5, at.y + .8); u.px = u.x; u.py = u.y; }
+    if (o.loot === 'hoard') { r.gold += 110; r.food += 80; this.s.quelled++; }
+    this.say('claim', { loot: o.loot, ...at });
   }
   index() {
     this.occ = new Int32Array(W * H);
@@ -101,7 +170,8 @@ export class Game {
   get clock() { return this.s.t % DAY; }
   get night() { return this.clock >= DUSK; }
   get people() { return this.s.units.filter(u => !UNIT[u.k].foe); }
-  get foes() { return this.s.units.filter(u => UNIT[u.k].foe); }
+  get foes() { return this.s.units.filter(u => UNIT[u.k].foe && !u.home); } // camp guards stay home and do not count as a raid
+  get threat() { return this.level.size * (1 - .15 * this.s.quelled); }
   get room() { return ROOM[this.s.stage] + 5 * this.s.blds.filter(b => b.k === 'house' && b.done >= 1).length; }
   get queued() { return this.s.blds.reduce((n, b) => n + (b.q?.length || 0), 0); }
   get idle() { return this.s.units.filter(u => u.k === 'villager' && u.do === 'idle'); }
@@ -168,7 +238,7 @@ export class Game {
         if (dx && dy && !bn && (this.blocked(id(x + dx, y), foe) || this.blocked(id(x, y + dy), foe))) continue;
         const o = foe && this.occ[n] ? this.byId.get(this.occ[n]) : null;
         if (o && dx && dy) continue;
-        const c = g[k] + (dx && dy ? 1.41 : 1) + (o ? (o.k === 'wall' ? 14 : 18) : 0);
+        const c = g[k] + (dx && dy ? 1.41 : 1) + (o ? (o.k === 'wall' ? 14 : 18) : 0) + (this.s.ford[n] ? 1 : 0);
         if (c < g[n]) { g[n] = c; from[n] = k; push([c + h(x + dx, y + dy), n]); }
       }
     }
@@ -178,7 +248,7 @@ export class Game {
   }
   walk(u, dt) {
     if (!u.path.length) return true;
-    let step = UNIT[u.k].speed * dt;
+    let step = UNIT[u.k].speed * dt * (this.s.ford[id(Math.floor(u.x), Math.floor(u.y))] ? .55 : 1);
     while (step > 0 && u.path.length) {
       const [tx, ty] = u.path[0], d = Math.hypot(tx - u.x, ty - u.y);
       if (Math.abs(tx - u.x) > .05) u.dir = tx > u.x ? 1 : -1;
@@ -213,7 +283,7 @@ export class Game {
   nearNode(kind, x, y, u, skip, max = 14) {
     const c = [];
     const busy = {}; for (const v of this.s.units) if (v !== u && v.do === 'gather') busy[v.at] = (busy[v.at] || 0) + 1;
-    for (const k in this.s.nodes) if (this.s.nodes[k].k === kind && +k !== skip) { const d = Math.hypot(k % W - x, Math.floor(k / W) - y); if (d < max) c.push([d + (busy[k] || 0) * 1.5, +k]); }
+    for (const k in this.s.nodes) if (this.s.nodes[k].k === kind && +k !== skip && this.known(k)) { const d = Math.hypot(k % W - x, Math.floor(k / W) - y); if (d < max) c.push([d + (busy[k] || 0) * 1.5, +k]); }
     c.sort((a, b) => a[0] - b[0]);
     for (const [, key] of c.slice(0, 14)) { const p = this.route(u, { x: key % W, y: Math.floor(key / W), s: 1 }); if (p.ok) return { key, p }; }
     return null;
@@ -255,7 +325,8 @@ export class Game {
   attack(us, foe) { for (const u of us) { this.leaveFarm(u); u.do = 'attack'; u.at = foe.id; u.path = []; u.re = 0; } }
   fits(k, x, y) {
     const n = BUILD[k].s;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = id(x + i, y + j); if (x + i < 1 || y + j < 1 || x + i >= W - 1 || y + j >= H - 1 || this.occ[c] || this.s.nodes[c] || this.s.water[c]) return false; }
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = id(x + i, y + j); if (x + i < 1 || y + j < 1 || x + i >= W - 1 || y + j >= H - 1 || this.occ[c] || this.s.nodes[c] || this.s.water[c] || this.s.ford[c] || !this.known(c)) return false; }
+    if (this.s.sites.some(o => !(o.done && o.k === 'camp') && x < o.x + 2 && y < o.y + 2 && x + n > o.x && y + n > o.y)) return false;
     return !this.s.units.some(u => UNIT[u.k].foe && u.x > x - .5 && u.y > y - .5 && u.x < x + n + .5 && u.y < y + n + .5);
   }
   place(k, x, y, us) {
@@ -304,10 +375,11 @@ export class Game {
     if (s.study && (s.study.p += dt / (s.tech[s.study.k] ? 35 : 22)) >= 1) this.learned(s.study.k);
     for (const k in PRICE) s.price[k] += (PRICE[k] - s.price[k]) * Math.min(1, dt / 45);
     if (s.siege) {
-      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, Math.round((3 + s.raids * .6) * this.level.size), Math.round((1 + s.raids / 4) * this.level.size)); this.say('siege'); } }
+      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, Math.round((3 + s.raids * .6) * this.threat), Math.round((1 + s.raids / 4) * this.threat)); this.say('siege'); } }
       else if (!this.foes.length) { s.over = 'won'; this.say('won'); }
     }
     if (s.bell) { if (this.foes.length) s.bellFoes = true; else if (s.bellFoes) this.ring(false); } // danger over: back to work
+    if (Math.floor(s.t * 4) !== Math.floor((s.t - dt) * 4)) this.look();
     for (const b of [...s.blds]) this.stepBuilding(b, dt);
     for (const u of [...s.units]) if (u.hp > 0) this.stepUnit(u, dt);
     this.spread(dt);
@@ -317,7 +389,7 @@ export class Game {
   }
   raid() {
     const s = this.s; s.raids++; const n = s.raids, side = s.side;
-    this.spawn(side, Math.round((1 + n * 2) * this.level.size), Math.floor(n / 2 * this.level.size)); this.say('raid', { side });
+    this.spawn(side, Math.max(1, Math.round((1 + n * 2) * this.threat)), Math.floor(n / 2 * this.threat)); this.say('raid', { side });
     s.side = Math.floor(this.rnd() * 4);
   }
   spawn(side, raiders, brutes) {
@@ -328,12 +400,12 @@ export class Game {
     }
   }
   spread(dt) { // keep people from standing inside each other
-    const us = this.s.units;
+    const us = this.s.units, cap = u => u.path.length ? UNIT[u.k].speed * dt * .1 : 1; // never push a walker harder than it can walk, or crowds jam in fords
     for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) {
       const a = us[i], b = us[j]; if (a.in || b.in) continue; const dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > .5 || Math.abs(dy) > .5) continue;
       const d = Math.hypot(dx, dy) || .01; if (d > .5) continue;
       const f = (.5 - d) * dt * 2.5, ux = d < .02 ? Math.cos(i) : dx / d, uy = d < .02 ? Math.sin(i) : dy / d;
-      this.nudge(a, -ux * f, -uy * f); this.nudge(b, ux * f, uy * f);
+      const fa = Math.min(f, cap(a)), fb = Math.min(f, cap(b)); this.nudge(a, -ux * fa, -uy * fa); this.nudge(b, ux * fb, uy * fb);
     }
   }
   nudge(u, dx, dy) { const x = u.x + dx, y = u.y + dy, k = id(Math.floor(x), Math.floor(y)); if (inMap(Math.floor(x), Math.floor(y)) && !this.blocked(k) ) { u.x = x; u.y = y; } }
@@ -438,6 +510,12 @@ export class Game {
     if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].dmg * (u.k === 'brute' ? 1.6 : 1); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id, k: b.k }); }
   }
   stepFoe(u, dt) {
+    if (u.home) { // a guard: fights whoever comes close, never strays far
+      const o = this.s.sites.find(o => o.id === u.home), c = { x: o.x + 1, y: o.y + 1 }, q = this.nearPerson(u, 5.6);
+      if (q && dist(q, c) < 9) return this.fight(u, q, dt);
+      if (dist(u, c) > 2.4 && !u.path.length) u.path = this.route(u, { x: o.x, y: o.y, s: 2, on: true }, true);
+      this.walk(u, dt); return;
+    }
     const p = this.nearPerson(u, u.k === 'brute' ? 1.8 : 3.2);
     if (p) { // a wall between us? knock it down first
       const n = u.path[0], b = n && this.occ[id(Math.floor(n[0]), Math.floor(n[1]))], o = b && this.byId.get(b);

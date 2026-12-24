@@ -21,12 +21,17 @@ Then open http://localhost:8000. There is nothing to install or build.
 | Shelter villagers | Bell | H |
 | Shortcuts | | B build, I idle, M army, G group, P pause, Esc cancel |
 
+## Maps
+
+Each game has a five-letter map code, shown when you pause or finish. Type it on the title screen, or give it to
+a friend, to play the same map again. There are four kinds of land: open meadow, river valley, deep forest and highlands.
+
 ## Test
 
     node test/play.mjs
 
-Five scripted players with different strategies finish whole games on every difficulty. The test checks that
-each strategy can win on normal, that hard is harder, and that saves still load. It takes a minute or two;
-`node test/play.mjs 3` is quicker.
+Six scripted players with different strategies finish whole games on every difficulty. The test checks that
+each strategy can win on normal, that hard is harder, and that saves still load. It also checks 200 maps for
+fairness: resources near home, a way in for raiders, and no ruin or camp sealed off. It takes about two minutes.
 
 See [PLAN.md](PLAN.md) for the roadmap.
