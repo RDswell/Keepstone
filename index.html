@@ -53,7 +53,8 @@ svg.i{width:20px;height:20px;flex:none}
 .card{display:grid;justify-items:center;gap:2px;padding:6px 4px;text-align:center;line-height:1.15}.card canvas{width:64px;height:58px}
 .cost{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 8px;font-size:15px}.cost span{display:inline-flex;align-items:center;gap:2px}.cost svg.i{width:15px;height:15px}
 .go .short{color:#a51b0c}
-.track{height:10px;border-radius:5px;background:#17233d;overflow:hidden;margin:0 0 10px}.track i{display:block;height:100%;background:var(--go)}
+.row.three{grid-template-columns:repeat(3,minmax(0,1fr))}#dock{transition:opacity .15s}.aiming #dock{opacity:0}.aiming #dock>*{pointer-events:none}
+#panel button:disabled{opacity:1;color:#8394b8}.track{height:10px;border-radius:5px;background:#17233d;overflow:hidden;margin:0 0 10px}.track i{display:block;height:100%;background:var(--go)}
 </style>
 <div id="dock"><section id="panel" hidden></section><div id="squads" hidden></div><nav id="acts"><button id="bBuild">Build</button><button id="bIdle">Idle</button><button id="bArmy">Army</button><button id="bBox">Group</button><button id="bBell">Bell</button></nav></div>
 

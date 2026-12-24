@@ -24,7 +24,7 @@ const GOALS = [
   [() => 'Search a ruin', 'Send a villager into the fog to find one', g => !g.s.sites.length || g.s.sites.some(o => o.done)],
   [() => 'Raise the timber hall', 'Tap your camp to see the cost', g => g.s.stage >= 1],
   [() => 'Choose an upgrade', 'Tap your hall, then Upgrades', g => g.s.study || Object.values(g.s.tech).some(Boolean)],
-  [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'Spearmen stop rams. Arrows do not', g => g.people.length - count(g) >= 4],
+  [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'Then drag from a soldier to where they should go', g => g.people.length - count(g) >= 4],
   [() => 'Raise the stone keep', 'A storehouse next to rock speeds up stone', g => g.s.stage >= 2],
   [() => 'Raise the castle', 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
   [() => 'Survive the siege', 'Bring down the warlord and the rest lose heart', () => false],
@@ -58,7 +58,7 @@ function demo() { // the title screen shows a finished castle at work
 }
 function start(saved, seed) {
   game = saved ? new Game(0, saved) : new Game(seed ?? Math.floor(Math.random() * SEEDS), null, lvl);
-  Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear(); ui.site = 0; ui.foe = 0; ui.ups = false;
+  Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear(); ui.site = 0; ui.foe = 0; ui.ups = false; ui.order = null;
   view = { x: W / 2, y: H / 2, z: vw < 700 ? 1 : 1.35 }; playing = true; paused = false; $('title').hidden = true; chrome(true); refresh(); save();
   if (!saved) toast(`${LANDS[game.s.land].name}. ${LANDS[game.s.land].info}`), toastEnd += 3500;
 }
@@ -128,9 +128,10 @@ function listen() {
 }
 
 // ---- panels
-let dirty = true;
+let dirty = true, orders = 0; try { orders = +localStorage.getItem('keepstone-orders') || 0; } catch { /* show the tip */ }
+const ordered = () => { say('order'); orders++; try { localStorage.setItem('keepstone-orders', orders); } catch { /* not remembered */ } };
 const selected = () => [...ui.sel].map(i => game.byId.get(i)).filter(u => u && u.hp > 0 && 'do' in u);
-const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.site = 0; ui.foe = 0; ui.menu = false; ui.ups = false; ui.ghost = null; dirty = true; };
+const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.site = 0; ui.foe = 0; ui.squads = false; ui.menu = false; ui.ups = false; ui.ghost = null; dirty = true; };
 const pick = us => { clear(); us.forEach(u => ui.sel.add(u.id)); };
 const head = t => `<header><h2>${t}</h2><button data-a="close" aria-label="Close">✕</button></header>`;
 const trainBtn = (b, k) => `<button class="card" data-a="train" data-k="${k}"><span>Train ${UNIT[k].name.toLowerCase()}</span>${cost(UNIT[k].cost)}</button>`;
@@ -144,8 +145,9 @@ function panel() {
   else if (us.length) {
     const by = {}; us.forEach(u => by[u.k] = (by[u.k] || 0) + 1);
     const t = Object.entries(by).map(([k, c]) => `${c} ${c > 1 ? { villager: 'villagers', spearman: 'spearmen', archer: 'archers' }[k] : UNIT[k].name.toLowerCase()}`).join(', ');
-    h = head(t) + `<p style="margin:0">${coarse ? 'Tap' : 'Right-click'} ${by.villager ? 'a resource to gather, a building to work on it, or the ground to walk' : 'a raider to attack, or the ground to stand guard there'}.</p>`;
-    if (!by.villager) h += `<div class="row" style="margin-top:10px;grid-template-columns:repeat(3,1fr)">${[1, 2, 3].map(n => `<button data-a="squad" data-n="${n}">${us.every(u => u.sq === n) ? 'Leave' : 'Squad'} ${n}</button>`).join('')}</div>`;
+    const tip = by.villager ? `${coarse ? 'Tap' : 'Right-click'} a resource to gather, a building to work on it, or the ground to walk.` : `${coarse ? 'Tap a raider or the ground, or drag from a soldier to the target.' : 'Right-click a raider to attack or the ground to march there.'}`;
+    h = head(t) + (orders < 4 ? `<p style="margin:0 0 8px">${tip}</p>` : ''); // the tip goes away once it has been used a few times, to leave more map
+    if (!by.villager) { const f = nearestFoe(us); h += ui.squads ? `<div class="row three">${[1, 2, 3].map(n => `<button data-a="squad" data-n="${n}">${us.every(u => u.sq === n) ? 'Leave' : 'Squad'} ${n}</button>`).join('')}</div>` : `<div class="row three"><button class="${f ? 'go' : ''}" data-a="nearest" aria-label="Attack the nearest raider" ${f ? '' : 'disabled'}>Attack</button><button data-a="home" aria-label="Guard the castle">Guard</button><button data-a="squads">Squads</button></div>`; }
   } else if (b) {
     h = head(b.k === 'castle' ? STAGES[s.stage].name : BUILD[b.k].name);
     if (b.k === 'castle' && ui.ups) {
@@ -193,10 +195,11 @@ function refresh() {
   if (performance.now() > toastEnd) $('toast').hidden = true;
   // Rebuild the panel only when something it shows has changed, so taps never land on a vanishing button
   const b = ui.bld && game.byId.get(ui.bld), costs = b?.k === 'castle' ? [UNIT.villager.cost, STAGES[s.stage + 1]?.cost, ...Object.keys(TECH).map(k => TECH[k].cost[s.tech[k]])] : b?.k === 'barracks' ? [UNIT.spearman.cost, UNIT.archer.cost] : ui.ghost ? [BUILD[ui.ghost.k].cost] : ui.menu ? Object.values(BUILD).map(d => d.cost) : [];
-  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, ui.foe && [ui.foe, game.byId.has(ui.foe), game.people.length - count(game)], ui.site, ui.site && [s.sites.find(o => o.id === ui.site).done, game.guards({ id: ui.site }).length, game.people.length - count(game)], s.nodes[ui.node]?.a, s.stage, !!s.up, ui.ups, s.study?.k, Object.values(s.tech), b?.k === 'market' && ['food', 'wood', 'stone'].map(k => [game.sellFor(k), game.buyFor(k)]), costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
+  const now = [ui.squads, orders < 4, ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.sel.size && !!nearestFoe(selected()), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, ui.foe && [ui.foe, game.byId.has(ui.foe), game.people.length - count(game)], ui.site, ui.site && [s.sites.find(o => o.id === ui.site).done, game.guards({ id: ui.site }).length, game.people.length - count(game)], s.nodes[ui.node]?.a, s.stage, !!s.up, ui.ups, s.study?.k, Object.values(s.tech), b?.k === 'market' && ['food', 'wood', 'stone'].map(k => [game.sellFor(k), game.buyFor(k)]), costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
   if ((dirty || now !== sig) && !holding) { sig = now; dirty = false; if (ui.bld && !b) ui.bld = 0; if (ui.node != null && !s.nodes[ui.node]) ui.node = null; panel(); }
   if ($('qbar') && b?.q?.length) $('qbar').style.width = b.qt / UNIT[b.q[0]].time * 100 + '%'; if ($('ubar') && s.up) $('ubar').style.width = s.up.p * 100 + '%'; if ($('sbar') && s.study) $('sbar').style.width = s.study.p * 100 + '%';
 }
+const nearestFoe = us => { if (!us.length) return null; const x = us.reduce((a, u) => a + u.x, 0) / us.length, y = us.reduce((a, u) => a + u.y, 0) / us.length, far = f => Math.hypot(f.x - x, f.y - y) + (f.home ? 30 : 0); return game.s.units.filter(f => UNIT[f.k].foe && game.sees(f.x, f.y)).sort((a, b) => far(a) - far(b))[0]; }; // raiders before camp guards
 const storm = (o, us) => { const g = game.guards(o); us.forEach((u, i) => g.length && game.attack([u], g[i % g.length])); };
 const lack = c => { const k = Object.keys(c).find(k => game.s.res[k] < c[k]); return `Not enough ${k}`; };
 const hands = (p, n) => { const v = game.s.units.filter(u => u.k === 'villager' && u.do !== 'build'), near = (a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y); const f = v.filter(u => u.do === 'idle').sort(near); return (f.length ? f : v.sort(near)).slice(0, n); };
@@ -204,10 +207,13 @@ $('panel').onclick = e => {
   const d = e.target.closest('[data-a]')?.dataset; if (!d) return; const b = game.byId.get(ui.bld);
   if (d.a !== 'place') say('tap'); holding = false;
   if (d.a === 'close') clear();
-  if (d.a === 'squad') { const n = +d.n, us = selected(), leave = us.every(u => u.sq === n); us.forEach(u => { u.sq = leave ? 0 : n; }); toast(leave ? `Left squad ${n}` : `Squad ${n}: ${game.s.units.filter(u => u.sq === n).length} soldiers`); }
+  if (d.a === 'squad') { const n = +d.n, us = selected(), leave = us.every(u => u.sq === n); us.forEach(u => { u.sq = leave ? 0 : n; }); ui.squads = false; toast(leave ? `Left squad ${n}` : `Squad ${n}: ${game.s.units.filter(u => u.sq === n).length} soldiers`); }
   if (d.a === 'ghost') { if (!game.can(BUILD[d.k].cost)) return toast(lack(BUILD[d.k].cost), 1); const keep = selected(); clear(); keep.forEach(u => u.k === 'villager' && ui.sel.add(u.id)); ui.ghost = { k: d.k, ...free(d.k) }; }
   if (d.a === 'place') place();
   if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? 'No room. Build a house' : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
+  if (d.a === 'squads') ui.squads = true;
+  if (d.a === 'nearest') { const us = selected(), f = nearestFoe(us); if (f) { game.attack(us, f); ring(f.x, f.y, '#ff5d47'); } }
+  if (d.a === 'home') { const c = mid(game.castle); game.move(selected(), c.x, c.y + 3.6); ring(c.x, c.y + 3.6); }
   if (d.a === 'charge') { const f = game.byId.get(ui.foe); if (f) game.attack(game.people.filter(u => u.k !== 'villager'), f); clear(); }
   if (d.a === 'visit') { const o = game.s.sites.find(o => o.id === ui.site), at = { x: o.x + 1, y: o.y + 1 }; if (o.k === 'ruin') { const us = hands(at, 1); us.forEach(u => { u.back = null; }); if (us.length) game.move(us, at.x, at.y + .3); else toast('No villagers free', 1); } else storm(o, game.people.filter(u => u.k !== 'villager')); clear(); }
   if (d.a === 'ups') ui.ups = !ui.ups;
@@ -242,8 +248,12 @@ $('speed').onclick = () => { say('tap'); speed = speed % 3 + 1; $('speed').textC
 // ---- choosing and commanding
 const world = (x, y) => ({ x: view.x + (x - vw / 2) / view.z / T, y: view.y + (y - vh / 2) / view.z / T });
 function under(x, y, touch) {
-  const p = world(x, y), r = (touch ? 24 : 15) / view.z / T; let unit = null, bd = Math.max(r, .5);
-  for (const u of game.s.units) { if (u.in || UNIT[u.k].foe && !game.sees(u.x, u.y)) continue; const d = Math.hypot(u.x - p.x, u.y - .35 - p.y); if (d < bd) { bd = d; unit = u; } }
+  const p = world(x, y), px = 1 / view.z / T, army = selected().some(u => u.k !== 'villager'), any = ui.sel.size > 0; let unit = null, best = 1;
+  // How close a tap must be, in pixels. With soldiers chosen, raiders are the easy target; your own people are not in the way
+  for (const u of game.s.units) {
+    const foe = UNIT[u.k].foe; if (u.in || foe && !game.sees(u.x, u.y)) continue; const big = { brute: 1.3, warlord: 1.7, ram: 1.6 }[u.k] || 1;
+    const r = Math.max((touch ? (foe ? (army ? 44 : 30) : any ? 18 : 30) : foe ? 22 : 17) * px, .5) * big, d = Math.hypot(u.x - p.x, (u.y - .45 * big - p.y) * .85) / r - (foe && army ? .25 : 0); if (d < best && d < (foe && army ? .75 : 1)) { best = d; unit = u; }
+  }
   const tx = Math.floor(p.x), ty = Math.floor(p.y), at = (dx, dy) => (ty + dy) * W + tx + dx; let node = null, bld = null;
   const inside = dy => tx >= 0 && tx < W && ty + dy >= 0 && ty + dy < H;
   if (inside(0)) { if (game.s.nodes[at(0, 0)]) node = at(0, 0); if (game.occ[at(0, 0)]) bld = game.byId.get(game.occ[at(0, 0)]); }
@@ -265,9 +275,10 @@ function command(h, touch) { // true when the tap was an order
   game.move(us, h.p.x, h.p.y); ring(h.p.x, h.p.y); return true;
 }
 let lastTap = { t: 0, id: 0 };
-function choose(h, add) {
+const mates = u => game.people.filter(o => o.k !== 'villager' && !o.in && Math.hypot(o.x - u.x, o.y - u.y) < 4.5);
+function choose(h, add, touch) {
   const u = h.unit && !UNIT[h.unit.k].foe ? h.unit : null;
-  if (u) { const twice = lastTap.id === u.id && performance.now() - lastTap.t < 350; lastTap = { t: performance.now(), id: u.id }; if (twice) return pick(game.people.filter(o => o.k === u.k && Math.abs(o.x - view.x) < vw / view.z / T / 2 && Math.abs(o.y - view.y) < vh / view.z / T / 2)); if (add) { ui.bld = 0; ui.node = null; ui.sel.add(u.id); dirty = true; } else pick([u]); return; }
+  if (u) { const twice = lastTap.id === u.id && performance.now() - lastTap.t < 350; lastTap = { t: performance.now(), id: u.id }; if (twice) return pick(game.people.filter(o => o.k === u.k && Math.abs(o.x - view.x) < vw / view.z / T / 2 && Math.abs(o.y - view.y) < vh / view.z / T / 2)); if (add) { ui.bld = 0; ui.node = null; ui.sel.add(u.id); dirty = true; } else pick(touch && u.k !== 'villager' && !ui.sel.has(u.id) ? mates(u) : [u]); return; } // one tap takes the whole group, a second tap just that soldier
   clear(); if (h.unit) ui.foe = h.unit.id; else if (h.site) ui.site = h.site.id; else if (h.bld) ui.bld = h.bld.id; else if (h.node != null) ui.node = h.node;
 }
 
@@ -277,11 +288,19 @@ const clampView = () => { view.z = Math.max(.55, Math.min(2.6, view.z)); view.x 
 const ghostTo = (x, y) => { const p = world(x, y), n = BUILD[ui.ghost.k].s; ui.ghost.x = Math.round(p.x - n / 2); ui.ghost.y = Math.round(p.y - n / 2); };
 cv.onpointerdown = e => {
   if (!playing) return; try { cv.setPointerCapture(e.pointerId); } catch { /* already released */ } ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z, w: world((a.x + b.x) / 2, (a.y + b.y) / 2) }; drag = null; ui.box = null; return; }
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z, w: world((a.x + b.x) / 2, (a.y + b.y) / 2) }; drag = null; ui.box = null; ui.order = null; return; }
   const mouse = e.pointerType === 'mouse', wall = ui.ghost?.k === 'wall';
   drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, button: e.button, mouse, moved: false, mode: e.button === 1 ? 'pan' : wall && e.button === 0 ? 'wall' : ui.grouping || mouse && e.button === 0 && !ui.ghost ? 'box' : 'pan' };
   if (drag.mode === 'wall') { ghostTo(e.clientX, e.clientY); place(); }
+  if (!mouse && drag.mode === 'pan' && !ui.ghost) { // a finger that lands on a soldier, or on anyone already chosen, drags an order instead of the map
+    const p = world(e.clientX, e.clientY), r = Math.max(22 / view.z / T, .5), u = game.people.filter(u => !u.in && (u.k !== 'villager' || ui.sel.has(u.id))).map(u => [Math.hypot(u.x - p.x, u.y - .45 - p.y), u]).filter(a => a[0] < r).sort((a, b) => a[0] - b[0])[0]?.[1];
+    if (u) { drag.mode = 'order'; drag.unit = u; }
+  }
 };
+function aim(x, y) { // what letting go here would do
+  const h = under(x, y, true), foe = h.unit && UNIT[h.unit.k].foe ? h.unit : null, vil = selected().some(u => u.k === 'villager'), camp = h.site?.k === 'camp' && !h.site.done;
+  ui.order.kind = foe || camp && !vil ? 'attack' : vil && (h.node != null || h.bld) ? 'work' : 'move'; ui.order.to = foe ? { x: foe.x, y: foe.y } : h.p; if (h.unit && !foe) h.unit = null; return h;
+}
 cv.onpointermove = e => {
   if (!playing) return; if (ui.ghost && e.pointerType === 'mouse' && !ptr.size) ghostTo(e.clientX, e.clientY);
   if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -289,10 +308,12 @@ cv.onpointermove = e => {
   if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.hypot(dx, dy) > 9) drag.moved = true; if (!drag.moved) return;
   if (drag.mode === 'pan') { view.x = drag.vx - dx / view.z / T; view.y = drag.vy - dy / view.z / T; clampView(); }
   if (drag.mode === 'box') ui.box = { x: Math.min(drag.x, e.clientX), y: Math.min(drag.y, e.clientY), w: Math.abs(dx), h: Math.abs(dy) };
+  if (drag.mode === 'order') { const u = drag.unit; if (!ui.order) { if (!ui.sel.has(u.id)) { pick(mates(u)); refresh(); } ui.order = { x: u.x, y: u.y }; say('tap'); } drag.at = { x: e.clientX, y: e.clientY }; ui.order.x = u.x; ui.order.y = u.y; aim(e.clientX, e.clientY); }
   if (drag.mode === 'wall') { const ox = ui.ghost.x, oy = ui.ghost.y; ghostTo(e.clientX, e.clientY); if (ox !== ui.ghost.x || oy !== ui.ghost.y) place(); }
 };
 const up = e => {
-  if (!ptr.delete(e.pointerId)) return; if (pinch) { if (!ptr.size) pinch = null; drag = null; return; } const d = drag; drag = null; if (!d || e.type === 'pointercancel') { ui.box = null; return; }
+  if (!ptr.delete(e.pointerId)) return; if (pinch) { if (!ptr.size) pinch = null; drag = null; return; } const d = drag; drag = null; if (!d || e.type === 'pointercancel') { ui.box = null; ui.order = null; return; }
+  if (d.mode === 'order' && ui.order) { const h = aim(e.clientX, e.clientY); ui.order = null; if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 24 && command(h, true)) ordered(); dirty = true; refresh(); return; }
   if (ui.box) {
     const a = world(ui.box.x, ui.box.y), b = world(ui.box.x + ui.box.w, ui.box.y + ui.box.h), all = game.people.filter(u => !u.in && u.x > a.x && u.x < b.x && u.y > a.y && u.y - .7 < b.y), army = all.filter(u => u.k !== 'villager');
     pick(army.length ? army : all); ui.box = null; ui.grouping = false; refresh(); return;
@@ -300,8 +321,8 @@ const up = e => {
   if (d.moved || d.mode === 'wall') return;
   if (ui.ghost) { if (d.button === 2) ui.ghost = null; else { ghostTo(e.clientX, e.clientY); if (d.mouse) place(); } dirty = true; refresh(); return; }
   const h = under(e.clientX, e.clientY, !d.mouse);
-  if (d.mouse ? d.button === 2 : true) { if (command(h, !d.mouse)) { say('order'); dirty = true; refresh(); return; } if (d.mouse) return; }
-  ui.menu = false; choose(h, e.shiftKey); if (ui.sel.size || ui.bld || ui.site || ui.foe || ui.node != null) say('tap'); refresh();
+  if (d.mouse ? d.button === 2 : true) { if (command(h, !d.mouse)) { ordered(); dirty = true; refresh(); return; } if (d.mouse) return; }
+  ui.menu = false; choose(h, e.shiftKey, !d.mouse); if (ui.sel.size || ui.bld || ui.site || ui.foe || ui.node != null) say('tap'); refresh();
 };
 cv.onpointerup = up; cv.onpointercancel = up; cv.oncontextmenu = e => e.preventDefault();
 cv.onwheel = e => { if (!playing) return; e.preventDefault(); const p = world(e.clientX, e.clientY); view.z *= Math.exp(-e.deltaY * .0014); clampView(); const q = world(e.clientX, e.clientY); view.x += p.x - q.x; view.y += p.y - q.y; clampView(); };
@@ -321,9 +342,12 @@ function frame(now) {
   requestAnimationFrame(frame); pace(now - last); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; if (!paused || !playing) time += dt;
   const k = 9 * dt / Math.sqrt(view.z), held = (a, b) => keys.has(a) || keys.has(b); if (keys.size) { view.x += k * (held('d', 'arrowright') - held('a', 'arrowleft')); view.y += k * (held('s', 'arrowdown') - held('w', 'arrowup')); clampView(); }
   if (!paused || !playing) for (let i = 0; i < (playing ? speed : 1); i++) { if (!playing) game.s.t = 30; game.step(dt); }
-  listen(); shake = Math.max(0, shake - dt * 1.4); const j = calm ? 0 : shake * .16;
+  document.body.classList.toggle('aiming', !!ui.order); listen(); shake = Math.max(0, shake - dt * 1.4); const j = calm ? 0 : shake * .16;
   if (playing && !paused && Math.random() < dt * .22) say(game.night ? 'cricket' : 'bird', .8);
   draw(ctx, vw, vh, cv.width / vw, game, j ? { ...view, x: view.x + Math.sin(time * 61) * j, y: view.y + Math.cos(time * 53) * j } : view, ui, time);
+  if (playing && drag?.mode === 'order' && ui.order && drag.at) { // near the edge, the map slides along
+    const a = drag.at, m = 46, v = 7 * dt / view.z; view.x += v * ((a.x > vw - m) - (a.x < m)); view.y += v * ((a.y > vh - m - 60) - (a.y < m + 50)); clampView(); aim(a.x, a.y);
+  }
   if (playing) { arrows(); if (now > nextUi || dirty) { nextUi = now + 200; refresh(); minimap(mini, 200, game, view, vw, vh, alert && time - alert.t < 6 ? { ...alert, f: (time - alert.t) % 1 } : null); } }
 }
 function arrows() { // point at raiders outside the screen

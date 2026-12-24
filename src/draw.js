@@ -104,11 +104,11 @@ let lamp, lampPic;
 function lampAt(g, x, y, r, a) { g.globalAlpha = a; g.drawImage(lampPic, x - r, y - r, r * 2, r * 2); }
 
 // ---- people
-const face = new Map(), KIND = { berry: 'berry', farm: 'farm', tree: 'tree', rock: 'rock', ore: 'ore' }, SCALE = { brute: 1.42, warlord: 1.85 }, LOAD = { wood: 0, food: 1, stone: 2, gold: 3 };
+const face = new Map(), KIND = { berry: 'berry', farm: 'farm', tree: 'tree', rock: 'rock', ore: 'ore' }, SCALE = { brute: 1.72, warlord: 2.2 }, MAN = 1.3, LOAD = { wood: 0, food: 1, stone: 2, gold: 3 };
 function person(g, u, t, fall = 0) {
-  const x = u.x, y = u.y, z = SCALE[u.k] || 1.02, id = u.id || 0, moving = u.path.length > 0 && !u.busy;
+  const x = u.x, y = u.y, z = SCALE[u.k] || MAN, id = u.id || 0, moving = u.path.length > 0 && !u.busy;
   if (u.k === 'ram') {
-    const dir = u.dir, f = u.busy ? 4 + [0, 0, 1, 2][Math.floor(t * 4) % 4] : moving ? Math.floor(t * 6) % 4 : 0; g.save(); g.translate(x * T, y * T); g.scale(dir * .82, .82 * (1 - fall * .5)); g.globalAlpha *= .8; oval(g, 'rgba(14,20,32,.5)', 2, 0, 34, 9); g.globalAlpha /= .8; g.translate(-1.02 * T, -.62 * T); put(g, 'units', 'u_ram_' + f, 0, 0); g.restore(); return;
+    const dir = u.dir, f = u.busy ? 4 + [0, 0, 1, 2][Math.floor(t * 4) % 4] : moving ? Math.floor(t * 6) % 4 : 0; g.save(); g.translate(x * T, y * T); g.scale(dir, 1 - fall * .5); g.globalAlpha *= .8; oval(g, 'rgba(14,20,32,.5)', 2, 0, 34, 9); g.globalAlpha /= .8; g.translate(-1.02 * T, -.62 * T); put(g, 'units', 'u_ram_' + f, 0, 0); g.restore(); return;
   }
   let w = face.get(id); if (!w) { face.set(id, w = { back: false, dir: u.dir }); if (face.size > 900) face.clear(); }
   let tx = null, ty = null; if (moving) [tx, ty] = u.path[0]; else if (u.busy && u.do === 'gather' && u.at != null) { tx = u.at % W + .5; ty = Math.floor(u.at / W) + .5; }
@@ -163,10 +163,11 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
   list.sort((a, b) => a[0] - b[0]);
   const nodePic = (o, k) => o.k === 'tree' ? 'tree' + (o.v < 2 ? (o.v === 0 ? k % 2 : 2 + k % 2) : rnd(k) < (s.land === 2 ? .35 : .6) ? 4 : k % 7 ? 2 : 5) : o.k + (k % 2), nx = (o, x, k) => x + (o.k === 'tree' ? (rnd(k) - .5) * .34 : (rnd(k) - .5) * .16), ny = (y, k) => y + .32 + (rnd(k + 9) - .5) * .16;
   const walls = o => { const a = (dx, dy) => { const q = game.occ[(o.y + dy) * W + o.x + dx]; return q && ['wall', 'tower'].includes(game.byId.get(q)?.k) ? 1 : 0; }; return 'wall' + (a(-1, 0) + 2 * a(1, 0) + 4 * a(0, -1) + 8 * a(0, 1)); }, picOf = o => o.k === 'wall' ? walls(o) : picture(o, s.stage);
+  const aimed = new Set(); for (const i of ui.sel) { const u = game.byId.get(i); if (u?.do === 'attack') aimed.add(u.at); }
   for (const [, kind, o, x, y, k] of list) { // shadows and rings lie flat, under everything
     if (kind === 0) { put(g, 'shadows', nodePic(o, k), nx(o, x, k), ny(y, k)); if (ui.node == k) ringAt(g, '#fff', (x + .5) * T, (y + .72) * T, 18, 2.4); }
     else if (kind === 1) { if (o.done >= 1) put(g, 'shadows', picOf(o), o.x, o.y); else { put(g, 'shadows', 'scaffold' + size(o), o.x, o.y, .7); } if (ui.bld === o.id) frame(g, o.x, o.y, size(o)); }
-    else { const r = 9.5 * (SCALE[o.k] || (o.k === 'ram' ? 2.6 : 1)); if (UNIT[o.k].foe) { oval(g, 'rgba(255,60,40,.2)', o.x * T, o.y * T, r, r * .55); ringAt(g, 'rgba(255,74,53,.9)', o.x * T, o.y * T, r, 1.6); } if (ui.sel.has(o.id)) { oval(g, 'rgba(255,255,255,.22)', o.x * T, o.y * T, 11, 6); ringAt(g, '#fff', o.x * T, o.y * T, 11, 2); } }
+    else { const r = 9.5 * (SCALE[o.k] || (o.k === 'ram' ? 3.2 : MAN)); if (aimed.has(o.id)) { const q = (t * 1.5) % 1; g.globalAlpha = 1 - q; ringAt(g, '#fff', o.x * T, o.y * T, r + 9 * q, 2.6); g.globalAlpha = 1; } if (UNIT[o.k].foe) { oval(g, 'rgba(255,60,40,.2)', o.x * T, o.y * T, r, r * .55); ringAt(g, 'rgba(255,74,53,.9)', o.x * T, o.y * T, r, 1.6); } if (ui.sel.has(o.id)) { oval(g, 'rgba(255,255,255,.22)', o.x * T, o.y * T, 13.5, 7.4); ringAt(g, '#fff', o.x * T, o.y * T, 13.5, 2.4); } }
   }
   for (const [, kind, o, x, y, k] of list) {
     if (kind === 0) {
@@ -210,7 +211,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     if (!thrift) mistTop(g, game, view, w, h, cw, ch, t, flat); world();
   }
   for (const f of tall) f();
-  for (const [, kind, o] of list) if (kind === 2) { const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - ({ brute: 44, warlord: 60, ram: 44 }[o.k] || 31), o.k === 'warlord' ? 34 : 17, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); if (o.sq) label(g, o.sq, o.x * T + 11, o.y * T + 4, 11, C.gold, 3); }
+  for (const [, kind, o] of list) if (kind === 2) { const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - ({ brute: 53, warlord: 70, ram: 53 }[o.k] || 39), o.k === 'warlord' ? 38 : 20, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); if (o.sq) label(g, o.sq, o.x * T + 14, o.y * T + 5, 13, C.gold, 3); }
   for (const e of ui.fx) { // short-lived effects
     const f = (t - e.t) / e.d; if (f < 0 || f > 1) continue;
     if (e.type === 'arrow') { const x = e.x + (e.tx - e.x) * f, y = e.y + (e.ty - e.y) * f - Math.sin(f * 3.14) * .5, a = Math.atan2(e.ty - e.y - Math.cos(f * 3.14) * 1.5, e.tx - e.x); g.save(); g.translate(x * T, y * T); g.rotate(a); const q = g.createLinearGradient(-20, 0, 6, 0); q.addColorStop(0, 'rgba(255,255,255,0)'); q.addColorStop(1, 'rgba(255,255,255,.5)'); box(g, -20, -.6, 26, 1.2, q); box(g, -6, -.7, 13, 1.4, '#8a5c36'); box(g, -8, -1.8, 4, 3.6, '#f6ead0'); g.fillStyle = '#e4e9f2'; g.beginPath(); g.moveTo(6, -2.2); g.lineTo(11, 0); g.lineTo(6, 2.2); g.fill(); g.restore(); }
@@ -220,6 +221,11 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     else if (e.type === 'fall') { g.globalAlpha = f < .5 ? 1 : 2 - 2 * f; person(g, e.u, 0, f); g.globalAlpha = 1; }
     else if (e.type === 'collapse') { const n = BUILD[e.k].s, k = e.k === 'wall' ? 'wall0' : picture({ k: e.k, id: 0 }, s.stage); putPart(g, k, e.bx + Math.sin(t * 60) * .05, e.by, 1 - f * f, n); }
     else if (e.type === 'ring') { g.globalAlpha = 1 - f; ringAt(g, e.c, e.x * T, e.y * T, 6 + 15 * f, 2.6); g.globalAlpha = 1; }
+  }
+  if (ui.order?.to) { // the arrow drawn while dragging an order
+    const o = ui.order, c = { attack: '#ff5d47', work: C.gold, move: '#fff' }[o.kind], ax = o.x * T, ay = o.y * T, bx = o.to.x * T, by = o.to.y * T, a = Math.atan2(by - ay, bx - ax), L = Math.hypot(bx - ax, by - ay);
+    if (L > 26) { g.lineCap = 'round'; for (const [col, lw] of [['rgba(16,20,36,.55)', 8], [c, 4.5]]) { g.strokeStyle = g.fillStyle = col; g.lineWidth = lw; g.setLineDash([10, 9]); g.lineDashOffset = -t * 40; g.beginPath(); g.moveTo(ax + Math.cos(a) * 14, ay + Math.sin(a) * 9); g.lineTo(bx - Math.cos(a) * 20, by - Math.sin(a) * 20); g.stroke(); g.setLineDash([]); } g.save(); g.translate(bx, by); g.rotate(a); g.beginPath(); g.moveTo(-4, 0); g.lineTo(-20, -9); g.lineTo(-15, 0); g.lineTo(-20, 9); g.closePath(); g.fill(); g.restore(); g.lineCap = 'butt'; }
+    ringAt(g, c, bx, by, 15 + Math.sin(t * 8) * 2, 3); label(g, { attack: 'Attack', work: 'Work here', move: 'Move here' }[o.kind], bx, by - 34 / Math.max(.7, view.z) - 8, 15 / Math.max(.7, Math.min(1.4, view.z)), c);
   }
   const p = ui.ghost;
   if (p) {

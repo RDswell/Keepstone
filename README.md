@@ -15,7 +15,8 @@ Then open http://localhost:8000. There is nothing to install or build.
 |---|---|---|
 | Look around | Drag, pinch to zoom | WASD or arrows, wheel to zoom |
 | Choose | Tap (double tap for all of a kind) | Click, or drag a box |
-| Order | Tap the target | Right-click the target |
+| Choose soldiers | Tap one to take the group around him, tap again for just him | Click, or drag a box |
+| Order | Tap the target, or drag from a soldier to it | Right-click the target |
 | Many people | Group, then drag a box | Drag a box, Shift-click to add |
 | Squads | Choose soldiers, then Squad 1 to 3 | Ctrl+1 to 3 to set, 1 to 3 to choose |
 | Shelter villagers | Bell | H |
@@ -43,6 +44,11 @@ Raiders break in where a wall is weakest and least covered by towers. Tap the da
 All pictures are made from 3D models described in code (`tools/buildings.c`, `tools/units.c`). To change one, edit its
 model and run `python3 tools/bake.py`, which rewrites `art/` and `src/atlas.js`. It needs gcc, numpy, scipy and Pillow,
 and takes a few minutes. Players need none of this.
+
+## Soldiers
+
+Soldiers on the march fight raiders they meet, then carry on. If they are already fighting when you order a move, they
+retreat for a few seconds instead. Attack sends the chosen soldiers to the nearest raider; Guard brings them home.
 
 ## Test
 

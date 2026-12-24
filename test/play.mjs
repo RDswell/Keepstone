@@ -97,6 +97,11 @@ assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s)
   const g = new Game(1); g.s.res.gold = 100; for (let i = 0; i < 40; i++) { const w = g.s.res.wood; if (!g.trade('wood', true)) break; g.trade('wood'); assert.equal(g.s.res.wood, w); } assert(g.s.res.gold < 100); for (const k in g.s.res) assert(g.s.res[k] >= 0);
   const old = JSON.parse(JSON.stringify(new Game(1).s)); for (const k of ['lvl', 'tech', 'study', 'price']) delete old[k]; const o = new Game(0, old); for (let i = 0; i < 200; i++) o.step(.05); assert.equal(o.level.name, 'Normal'); console.log('Market and old saves: ok');
 }
+{ // Soldiers on the march fight what they meet and then carry on, but a retreat is a retreat
+  const g = new Game(3); g.s.nodes = {}; g.s.water = {}; g.s.ford = {}; g.s.sites = []; g.s.units = []; g.index(); const us = [0, 1, 2, 3].map(i => g.addUnit('spearman', 20 + i, 33)), foe = g.addUnit('raider', 30, 37); g.look();
+  g.move(us, 40, 36); for (let i = 0; i < 700; i++) g.step(.05); assert(foe.hp <= 0, 'they should fight on the way'); assert(us.every(u => u.x > 36), 'and still arrive');
+  const f = g.addUnit('brute', 40, 37); f.hp = 9999; for (let i = 0; i < 20; i++) g.step(.05); g.move(us, 28, 36); for (let i = 0; i < 40; i++) g.step(.05); assert(us.every(u => u.do === 'move'), 'retreat should not turn back'); console.log('Marching: ok');
+}
 { // Slow brutes in a crowd must still get across a ford
   let g, n = 1; do g = new Game(n++); while (!LANDS[g.s.land].river); const k = +Object.keys(g.s.ford)[8]; for (let i = 0; i < 6; i++) g.addUnit('brute', k % W + .5 + i * .05, Math.floor(k / W) + .5);
   const far = () => Math.max(...g.foes.map(f => Math.hypot(f.x - 26, f.y - 26))), d = far(); for (let i = 0; i < 400; i++) g.step(.05); assert(far() < d - 5, 'brutes jammed in the ford'); console.log('Fords: ok');

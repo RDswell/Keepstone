@@ -270,7 +270,8 @@ export class Game {
   // ---- orders from the player
   move(us, x, y) {
     us.forEach((u, i) => {
-      const a = i * 2.4, r = us.length > 1 ? .55 * Math.sqrt(i) : 0, tx = Math.floor(x + Math.cos(a) * r), ty = Math.floor(y + Math.sin(a) * r);
+      const a = i * 2.4, r = us.length > 1 ? .72 * Math.sqrt(i) : 0, tx = Math.floor(x + Math.cos(a) * r), ty = Math.floor(y + Math.sin(a) * r);
+      u.calm = u.k !== 'villager' && this.nearFoe(u, 4.5) ? 3 : 0; // already fighting? then this is a retreat, so do not turn back at once
       u.do = 'move'; u.at = null; u.path = this.route(u, { x: tx, y: ty, s: 1, on: !this.blocked(id(Math.max(0, Math.min(W - 1, tx)), Math.max(0, Math.min(H - 1, ty)))) });
       const e = u.path.at(-1); if (e && us.length > 1) { e[0] += Math.cos(a) * .25; e[1] += Math.sin(a) * .25; }
       u.px = e ? e[0] : u.x; u.py = e ? e[1] : u.y;
@@ -332,7 +333,11 @@ export class Game {
     if (w.do === 'idle' || w.do === 'move' || w.do === 'attack' || !u.kind) { u.do = 'idle'; return; }
     if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u);
   }
-  attack(us, foe) { for (const u of us) { this.leaveFarm(u); u.do = 'attack'; u.at = foe.id; u.path = []; u.re = 0; } }
+  attack(us, foe) {
+    if (us.length > 5 && !['warlord', 'ram'].includes(foe.k)) { // a big group spreads over the enemies around the target instead of queueing up
+      const near = this.s.units.filter(f => UNIT[f.k].foe && dist(f, foe) < 3.5).sort((a, b) => dist(a, foe) - dist(b, foe)).slice(0, Math.ceil(us.length / 3)); us.forEach((u, i) => this.attack([u], near[i % near.length])); return;
+    }
+    for (const u of us) { this.leaveFarm(u); u.do = 'attack'; u.at = foe.id; u.path = []; u.re = 0; } }
   fits(k, x, y) {
     const n = BUILD[k].s;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = id(x + i, y + j); if (x + i < 1 || y + j < 1 || x + i >= W - 1 || y + j >= H - 1 || this.occ[c] || this.s.nodes[c] || this.s.water[c] || this.s.ford[c] || !this.known(c)) return false; }
@@ -422,9 +427,9 @@ export class Game {
   spread(dt) { // keep people from standing inside each other
     const us = this.s.units, cap = u => u.path.length ? UNIT[u.k].speed * dt * .1 : 1; // never push a walker harder than it can walk, or crowds jam in fords
     for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) {
-      const a = us[i], b = us[j]; if (a.in || b.in) continue; const dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > .5 || Math.abs(dy) > .5) continue;
-      const d = Math.hypot(dx, dy) || .01; if (d > .5) continue;
-      const f = (.5 - d) * dt * 2.5, ux = d < .02 ? Math.cos(i) : dx / d, uy = d < .02 ? Math.sin(i) : dy / d;
+      const a = us[i], b = us[j]; if (a.in || b.in) continue; const dx = b.x - a.x, dy = b.y - a.y; if (Math.abs(dx) > .62 || Math.abs(dy) > .62) continue;
+      const d = Math.hypot(dx, dy) || .01; if (d > .62) continue;
+      const f = (.62 - d) * dt * 2.5, ux = d < .02 ? Math.cos(i) : dx / d, uy = d < .02 ? Math.sin(i) : dy / d;
       const fa = Math.min(f, cap(a)), fb = Math.min(f, cap(b)); this.nudge(a, -ux * fa, -uy * fa); this.nudge(b, ux * fb, uy * fb);
     }
   }
@@ -470,7 +475,10 @@ export class Game {
         const b = this.byId.get(u.shel); if (!b) { u.in = 0; this.hide(u); break; }
         if (!u.in && this.walk(u, dt)) { if (gap(u, rect(b)) < 1.6) u.in = b.id; else this.hide(u); } break;
       }
-      case 'move': if (this.walk(u, dt)) { u.do = 'idle'; } break;
+      case 'move': {
+        if (u.k !== 'villager' && (u.calm = (u.calm || 0) - dt) <= 0) { const f = this.nearFoe(u, 5); if (f) { this.attack([u], f); break; } } // soldiers fight what they meet, then march on
+        if (this.walk(u, dt)) u.do = 'idle'; break;
+      }
       case 'gather': {
         if (!this.walk(u, dt)) break;
         const n = s.nodes[u.at]; if (!n) { if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u); break; }
