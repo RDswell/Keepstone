@@ -46,7 +46,8 @@ svg.i{width:20px;height:20px;flex:none}
 #panel header{display:flex;align-items:center;gap:10px;margin-bottom:8px}#panel h2{font-size:26px;flex:1}#panel header button{width:44px;padding:0}
 #panel p{margin:0 0 10px;color:var(--dim)}
 .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
-.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.cards.two{grid-template-columns:repeat(2,minmax(0,1fr))}.card small{font-size:14px;font-weight:500;color:var(--dim)}.card{font-size:15px}
+.trade{display:grid;grid-template-columns:auto 1fr 1fr;gap:8px;align-items:center;margin-bottom:10px}.trade span{display:flex;align-items:center;justify-content:center;gap:4px}
 .card{display:grid;justify-items:center;gap:2px;padding:6px 4px;text-align:center;line-height:1.15}.card canvas{width:64px;height:58px}
 .cost{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 8px;font-size:15px}.cost span{display:inline-flex;align-items:center;gap:2px}.cost svg.i{width:15px;height:15px}
 .go .short{color:#a51b0c}
@@ -58,9 +59,10 @@ svg.i{width:20px;height:20px;flex:none}
 #title{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;align-items:center;text-align:center;padding:28px 18px 22px;background:linear-gradient(#24365af2 0,#24365acc 20%,#24365a00 42%,#24365a00 58%,#24365aee 82%)}
 #title h1{font-size:clamp(64px,20vw,120px);color:#fff;letter-spacing:-.01em}
 #title p{margin:6px auto 0;max-width:34ch;font-size:18px}
+#lvl{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}#lvl button{min-height:46px;font-size:17px}#lvl button[aria-pressed=true]{background:#fff;color:var(--p)}#title #lvlInfo{margin:-4px auto 2px;font-size:16px}
 #title .in{width:100%;max-width:420px;display:grid;gap:10px}#title button{min-height:54px;font-size:19px}
 </style>
 <div id="title"><div><h1 id="tHead">Keepstone</h1><p id="tText">Gather by day. Hold the wall by night. Turn a camp fire into a castle.</p></div>
-<div class="in"><button class="go" id="tGo">New game</button><button id="tOld" hidden>Continue</button><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
+<div class="in"><div id="lvl" role="group" aria-label="Difficulty"></div><p id="lvlInfo"></p><button class="go" id="tGo">New game</button><button id="tOld" hidden>Continue</button><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
 <script type="module" src="src/main.js"></script>
 </body></html>

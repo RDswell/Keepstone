@@ -1,51 +1,65 @@
 // A scripted player finishes whole games so we notice when a change breaks the balance.
 //   node test/play.mjs [games]
 import assert from 'node:assert';
-import { Game, BUILD, UNIT, STAGES, W, size } from '../src/sim.js';
+import { Game, BUILD, LEVELS, W } from '../src/sim.js';
 
 function spot(g, k, cx, cy, from = 4) {
   for (let r = from; r < 16; r++) for (let i = 0; i < 40; i++) { const a = i / 40 * 6.283, x = Math.round(cx + Math.cos(a) * r), y = Math.round(cy + Math.sin(a) * r);
     let ok = true; for (let q = -1; q <= BUILD[k].s && ok; q++) for (let p = -1; p <= BUILD[k].s; p++) if (g.occ[(y + q) * W + x + p]) ok = false;
     if (ok && g.fits(k, x, y)) return [x, y]; }
 }
-function think(g) {
+// Different ways to play. All of them should be able to win, or the choices are not real choices.
+const STYLES = {
+  steady: { towers: 7, army: 1.3, tech: ['tools', 'arrows', 'steel', 'masonry'] },
+  builder: { towers: 13, army: 0, tech: ['arrows', 'masonry', 'tools'] },   // stone and arrows, no soldiers
+  warlord: { towers: 1, army: 2.6, tech: ['steel', 'tools'] },              // almost no towers
+  trader: { towers: 5, army: 1.3, trade: true, tech: ['tools', 'arrows'] }, // never mines gold
+  slow: { towers: 6, army: 1.2, slow: true, tech: ['tools', 'arrows'] },    // looks at the game every 8 seconds, like a new player
+};
+function think(g, st = STYLES.steady) {
   const s = g.s, n = k => s.blds.filter(b => b.k === k).length, v = s.units.filter(u => u.k === 'villager'), army = g.people.length - v.length;
   const sites = s.blds.filter(b => b.done < 1).length, c = W / 2;
   const put = k => { if (sites < 2 && g.can(BUILD[k].cost)) { const p = spot(g, k, c, c, k === 'tower' ? 4 : 5); if (p) return g.place(k, ...p); } };
   const jobs = { berry: 0, tree: 0, rock: 0, ore: 0, farm: 0 }; for (const u of v) if (u.do !== 'idle' && u.kind) jobs[u.kind]++;
   for (const u of g.idle) {
-    const want = [['farm', .3], ['berry', .2], ['tree', .38], ['rock', s.stage ? .28 : .1], ['ore', s.stage > 1 ? .14 : 0]].sort((a, b) => jobs[a[0]] / (a[1] + .001) - jobs[b[0]] / (b[1] + .001));
+    const want = [['farm', .3], ['berry', .2], ['tree', .38], ['rock', s.stage ? .28 : .1], ['ore', s.stage > 1 && !st.trade ? .14 : 0]].sort((a, b) => jobs[a[0]] / (a[1] + .001) - jobs[b[0]] / (b[1] + .001));
     for (const [k] of want) {
       if (k === 'farm') { const f = s.blds.find(b => b.k === 'farm' && b.done >= 1 && !b.w); if (f) { g.farm(u, f); jobs.farm++; break; } continue; }
       const t = g.nearNode(k, c, c, u, null, 24); if (t) { u.kind = k; g.toNode(u, t.key); jobs[k]++; break; }
     }
   }
-  if (v.length < 22 && g.castle.q.length < 1) g.train(g.castle, 'villager');
+  if (v.length < (st.slow ? 15 : 22) && g.castle.q.length < 1) g.train(g.castle, 'villager');
   if (g.room - g.people.length - g.queued < 3 && !s.blds.some(b => b.k === 'house' && b.done < 1)) put('house');
   if (n('farm') < Math.min(7, v.length / 3)) put('farm');
-  if (s.stage < 3 && !s.up && (s.stage < 2 || army + n('tower') * 2 > 9)) g.raise();
-  if (s.stage && !n('barracks')) put('barracks');
-  if (s.stage && n('tower') < 1 + s.stage * 2) put('tower');
+  if (s.stage < 3 && !s.up && (s.stage < 2 || army + n('tower') * 2 > 9 + 5 * g.level.size)) g.raise();
+  if (s.stage && !s.study) for (const k of st.tech) if (g.study(k) === '') break;
+  if (st.trade && s.stage) { if (!n('market')) put('market'); else if (s.res.gold < 260) for (const k of ['food', 'wood']) if (s.res[k] > 170 && g.sellFor(k) > 4) g.trade(k); }
+  if (s.stage && st.army && !n('barracks')) put('barracks');
+  if (s.stage && n('tower') < 1 + s.stage * (st.towers - 1) / 3) put('tower');
   const b = s.blds.find(b => b.k === 'barracks' && b.done >= 1);
-  if (b && army < 5 + s.raids * 1.3 && b.q.length < 2) g.train(b, s.res.gold > 20 && army % 2 ? 'archer' : 'spearman');
+  if (b && army < (5 + s.raids * 1.3) * st.army * (.6 + .4 * g.level.size) && b.q.length < 2) g.train(b, s.res.gold > 20 && army % 2 ? 'archer' : 'spearman');
   if (!g.foes.length) for (const b of s.blds) if (b.hp < b.max && b.done >= 1) g.work(v.filter(u => u.do !== 'build').slice(0, 2), b);
 }
-function play(seed, bot, limit = 45 * 60) {
-  const g = new Game(seed), log = [];
+function play(seed, bot, lvl = 1, limit = 60 * 60) {
+  const st = STYLES[bot], g = new Game(seed, null, lvl), log = [];
   let ms = 0;
   for (let i = 0; g.s.t < limit && !g.s.over; i++) {
-    if (bot && i % 20 === 0) think(g); const t0 = performance.now(); g.step(.05); ms = Math.max(ms, performance.now() - t0);
+    if (bot && i % (st.slow ? 160 : 20) === 0) think(g, st); const t0 = performance.now(); g.step(.05); ms = Math.max(ms, performance.now() - t0);
     for (const e of g.events) if (e.type === 'stage') log.push((g.s.t / 60).toFixed(1)); g.events.length = 0;
     for (const k in g.s.res) assert(g.s.res[k] >= 0, k + ' went negative');
   }
   return { seed, end: g.s.over || 'timeout', min: +(g.s.t / 60).toFixed(1), stages: log.join(' / '), raids: g.s.raids, killed: g.s.killed, people: g.people.length, slowest: +ms.toFixed(1) };
 }
-const games = +process.argv[2] || 6, runs = [];
-for (let i = 1; i <= games; i++) runs.push(play(i * 11, true));
-console.table(runs);
-const passive = play(3, false); console.log('Doing nothing:', passive.end, 'at', passive.min, 'min');
+const games = +process.argv[2] || 6, table = {}, wins = {};
+for (const st in STYLES) { table[st] = {}; LEVELS.forEach((l, i) => {
+  const r = Array.from({ length: games }, (_, k) => play((k + 1) * 11, st, i)), w = r.filter(x => x.end === 'won'), avg = f => (r.reduce((a, x) => a + f(x), 0) / games).toFixed(1);
+  wins[st + i] = w.length / games; table[st][l.name] = `${w.length}/${games} won, ${avg(x => x.min)} min, ${avg(x => x.raids)} raids`;
+}); }
+console.table(table);
+const passive = play(3, null, 0); console.log('Doing nothing on easy:', passive.end, 'at', passive.min, 'min');
 assert(passive.end === 'lost', 'doing nothing should lose');
-assert(runs.filter(r => r.end === 'won').length >= games * .6, 'a steady player should usually win');
+for (const st in STYLES) { assert(wins[st + 0] >= .8, st + ' should win on easy'); assert(wins[st + 1] >= .5, st + ' should usually win on normal'); }
+assert(Object.keys(STYLES).some(st => wins[st + 2] > 0), 'hard must be possible'); assert(wins.slow2 < wins.slow0, 'hard should be harder than easy');
 // A saved game must carry on exactly like the original
 const a = new Game(5); for (let i = 0; i < 4000; i++) { if (i % 20 === 0) think(a); a.step(.05); }
 const b = new Game(0, JSON.parse(JSON.stringify(a.s))); for (let i = 0; i < 2000; i++) { a.step(.05); b.step(.05); }
@@ -65,4 +79,8 @@ assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s)
 { // New soldiers walk to the flag
   const g = new Game(3); g.s.res = { food: 900, wood: 900, stone: 900, gold: 900 }; const b = g.place('barracks', ...spot(g, 'barracks', 26, 26, 5), []); b.done = 1; b.hp = b.max; b.post = { x: 26, y: 31 };
   g.train(b, 'spearman'); for (let i = 0; i < 700; i++) g.step(.05); const u = g.s.units.find(u => u.k === 'spearman'); assert(Math.hypot(u.x - 26, u.y - 31) < 2.5, 'soldier should reach the flag'); console.log('Flag: ok');
+}
+{ // Trading in circles must never make a profit, and a save from 0.2 must still load
+  const g = new Game(1); g.s.res.gold = 100; for (let i = 0; i < 40; i++) { const w = g.s.res.wood; if (!g.trade('wood', true)) break; g.trade('wood'); assert.equal(g.s.res.wood, w); } assert(g.s.res.gold < 100); for (const k in g.s.res) assert(g.s.res[k] >= 0);
+  const old = JSON.parse(JSON.stringify(new Game(1).s)); for (const k of ['lvl', 'tech', 'study', 'price']) delete old[k]; const o = new Game(0, old); for (let i = 0; i < 200; i++) o.step(.05); assert.equal(o.level.name, 'Normal'); console.log('Market and old saves: ok');
 }

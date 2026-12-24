@@ -25,7 +25,7 @@ Each milestone ends in a playable build. A milestone is finished when its "done 
 |---|---|---|---|
 | 0.1 (done) | First playable | Gathering, 6 buildings, 4 castle stages, raids, final siege, touch controls, autosave | A full game can be won and lost |
 | 0.2 (done) | Game feel | Sound, falling units and collapsing buildings, attack alerts, a bell that calls villagers inside, a flag for new soldiers, three squads | Raids read clearly with your eyes half on the economy |
-| 0.3 | Choices | Difficulty levels, upgrades at the castle (tools, masonry, fletching), a market to trade surplus | Two different build orders both win |
+| 0.3 (done) | Choices | Difficulty levels, upgrades at the castle (tools, masonry, fletching, steel), a market to trade surplus | Two different build orders both win |
 | 0.4 | A living map | Fog of war, rivers with fords, ruins and neutral camps to explore, map seeds to share | Two maps play differently |
 | 0.5 | Better enemies | Archers, rams, raiders that look for weak walls, a boss at the final siege | Towers alone no longer win |
 | 0.6 | Reasons to return | Challenges, best times, an endless mode, cosmetic castle styles | A second game starts within a minute of the first |
@@ -39,4 +39,4 @@ After each milestone: play it, write down the three most boring or confusing mom
 - `src/sim.js` is the whole rulebook and never touches the page, so it runs in Node.
 - `src/draw.js` paints a state. `src/main.js` handles input, panels and saving.
 - `src/sound.js` makes every sound in code, so there are no audio files.
-- `test/play.mjs` has a scripted player finish whole games, so a balance change that breaks the game is caught.
+- `test/play.mjs` has five scripted players with different strategies finish whole games on each difficulty, so a balance change that breaks the game is caught.

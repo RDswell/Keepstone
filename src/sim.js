@@ -7,6 +7,7 @@ export const BUILD = {
   farm: { name: 'Farm', s: 2, hp: 120, time: 8, cost: { wood: 45 }, info: 'Endless food, one villager each' },
   store: { name: 'Storehouse', s: 2, hp: 260, time: 9, cost: { wood: 50 }, info: 'Drop-off point; put it near trees or rock' },
   barracks: { name: 'Barracks', s: 3, hp: 480, time: 18, cost: { wood: 90, stone: 40 }, info: 'Trains spearmen and archers' },
+  market: { name: 'Market', s: 2, hp: 240, time: 10, cost: { wood: 60 }, info: 'Trade what you have for what you need' },
   tower: { name: 'Tower', s: 1, hp: 420, time: 14, cost: { wood: 25, stone: 60 }, info: 'Shoots raiders in range' },
   wall: { name: 'Wall', s: 1, hp: 320, time: 3, cost: { stone: 6 }, info: 'Drag to draw. Your people can pass through' },
 };
@@ -23,6 +24,19 @@ export const STAGES = [
   { name: 'Stone keep', hp: 1900, time: 40, cost: { wood: 240, stone: 280 }, info: 'Stronger arrows, room for 5 more' },
   { name: 'Castle', hp: 3200, time: 60, cost: { wood: 420, stone: 600, gold: 240 }, info: 'Calls the final siege. Survive it to win' },
 ];
+// size: how many raiders come, hp: how tough they are, gift: extra supplies at the start
+export const LEVELS = [
+  { name: 'Easy', size: .6, hp: .85, gift: 80, info: 'Small raids and extra supplies' },
+  { name: 'Normal', size: 1.15, hp: 1, gift: 0, info: 'A fair fight if you plan ahead' },
+  { name: 'Hard', size: 1.75, hp: 1.15, gift: 0, info: 'Big raids. Every day counts' },
+];
+export const TECH = {
+  tools: { name: 'Better tools', info: 'Villagers gather 20% faster', cost: [{ food: 90, wood: 90 }, { wood: 160, gold: 60 }] },
+  masonry: { name: 'Masonry', info: 'Buildings 25% tougher, faster repairs', cost: [{ wood: 60, stone: 90 }, { stone: 200, gold: 50 }] },
+  arrows: { name: 'Fletching', info: 'Archers, towers and castle hit 25% harder', cost: [{ wood: 110, stone: 30 }, { wood: 180, gold: 70 }] },
+  steel: { name: 'Steel', info: 'Spearmen 25% stronger and tougher', cost: [{ food: 100, stone: 40 }, { food: 160, gold: 70 }] },
+};
+export const LOT = 25, PRICE = { food: 10, wood: 10, stone: 14 };
 export const CARRY = 10;
 export const SHELTER = { castle: 20, house: 5, tower: 4 };
 const NODE = { tree: ['wood', 45], rock: ['stone', 170], ore: ['gold', 130], berry: ['food', 110] };
@@ -38,9 +52,10 @@ const gap = (u, r) => Math.hypot(Math.max(r.x - u.x, 0, u.x - r.x - r.s), Math.m
 const rect = b => ({ x: b.x, y: b.y, s: size(b) });
 
 export class Game {
-  constructor(seed, saved) {
+  constructor(seed, saved, lvl = 1) {
     this.events = [];
-    if (saved) this.s = saved; else this.fresh(seed ?? 1);
+    if (saved) this.s = saved; else this.fresh(seed ?? 1, lvl);
+    this.s.tech ??= { tools: 0, masonry: 0, arrows: 0, steel: 0 }; this.s.study ??= null; this.s.price ??= { ...PRICE }; // saves from before 0.3
     this.index();
   }
   rnd() { // small seeded generator, so a map can be replayed
@@ -48,9 +63,11 @@ export class Game {
     t = Math.imul(t ^ t >>> 15, 1 | t); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   }
-  fresh(seed) {
-    const s = this.s = { v: 1, seed, rng: seed * 7919 | 0, t: 0, nid: 1, stage: 0, up: null, over: null, siege: null, raids: 0, side: 0,
+  get level() { return LEVELS[this.s.lvl] || { name: 'Normal', size: 1, hp: 1 }; }
+  fresh(seed, lvl) {
+    const s = this.s = { v: 1, lvl, seed, rng: seed * 7919 | 0, t: 0, nid: 1, stage: 0, up: null, over: null, siege: null, raids: 0, side: 0,
       res: { food: 120, wood: 120, stone: 30, gold: 0 }, nodes: {}, water: {}, units: [], blds: [], killed: 0, gathered: 0 };
+    for (const k of ['food', 'wood', 'stone']) s.res[k] += LEVELS[lvl].gift;
     s.side = Math.floor(this.rnd() * 4);
     const c = W / 2, r = (a, b) => a + this.rnd() * (b - a);
     const blob = (kind, ang, d, n, spread) => {
@@ -96,7 +113,30 @@ export class Game {
 
   addUnit(k, x, y) {
     const u = { id: this.s.nid++, k, x, y, hp: UNIT[k].hp, do: 'idle', path: [], cd: 0, n: 0, dir: 1, px: x, py: y };
+    if (UNIT[k].foe) u.hp = u.max = Math.round(u.hp * this.level.hp); else if (k === 'spearman') u.hp = u.max = Math.round(u.hp * this.boost('steel'));
     this.s.units.push(u); this.byId?.set(u.id, u); return u;
+  }
+
+  // ---- upgrades and trade
+  boost(k) { return 1 + .25 * (this.s.tech?.[k] || 0); }
+  maxHp(k) { return Math.round((k === 'castle' ? STAGES[this.s.stage].hp : BUILD[k].hp) * this.boost('masonry')); }
+  study(k) { // each upgrade has two steps; the second needs the stone keep
+    const s = this.s, n = s.tech[k], c = TECH[k].cost[n];
+    if (!c) return 'done'; if (s.study) return 'busy'; if (s.stage < n + 1) return 'stage'; if (!this.can(c)) return 'cost';
+    this.pay(c); s.study = { k, p: 0 }; return '';
+  }
+  learned(k) {
+    const s = this.s; s.tech[k]++; s.study = null;
+    if (k === 'masonry') for (const b of s.blds) { const m = this.maxHp(b.k); b.hp += m - b.max; b.max = m; if (b.done < 1) b.hp = Math.max(1, m * (.1 + .9 * b.done)); }
+    if (k === 'steel') for (const u of s.units) if (u.k === 'spearman') { const m = Math.round(UNIT.spearman.hp * this.boost('steel')); u.hp += m - (u.max || UNIT.spearman.hp); u.max = m; }
+    this.say('tech', { k });
+  }
+  sellFor(k) { return Math.max(1, Math.floor(this.s.price[k] * .75)); }
+  buyFor(k) { return Math.ceil(this.s.price[k] * 1.2); }
+  trade(k, buy) { // prices move against you with every trade and drift back over time
+    const r = this.s.res, g = buy ? this.buyFor(k) : this.sellFor(k);
+    if (buy ? r.gold < g : r[k] < LOT) return false;
+    r.gold += buy ? -g : g; r[k] += buy ? LOT : -LOT; this.s.price[k] = Math.max(PRICE[k] * .35, Math.min(PRICE[k] * 3, this.s.price[k] * (buy ? 1.09 : .92))); return true;
   }
 
   // ---- movement
@@ -221,7 +261,7 @@ export class Game {
   place(k, x, y, us) {
     const d = BUILD[k]; if (!this.can(d.cost) || !this.fits(k, x, y)) return null;
     this.pay(d.cost);
-    const b = { id: this.s.nid++, k, x, y, hp: d.hp * .1, max: d.hp, done: 0, cd: 0 }; if (k === 'barracks') { b.q = []; b.qt = 0; }
+    const b = { id: this.s.nid++, k, x, y, hp: this.maxHp(k) * .1, max: this.maxHp(k), done: 0, cd: 0 }; if (k === 'barracks') { b.q = []; b.qt = 0; }
     this.s.blds.push(b); this.index();
     let team = (us || []).filter(u => u.k === 'villager');
     if (!team.length) { // nobody chosen: call the nearest idle hand, or borrow one
@@ -257,12 +297,14 @@ export class Game {
     if (s.up) {
       s.up.p += dt / STAGES[s.stage + 1].time;
       if (s.up.p >= 1) {
-        s.up = null; s.stage++; const c = this.castle, m = STAGES[s.stage].hp; c.hp += m - c.max; c.max = m;
+        s.up = null; s.stage++; const c = this.castle, m = this.maxHp('castle'); c.hp += m - c.max; c.max = m;
         this.say('stage', { stage: s.stage }); if (s.stage === 3) s.siege = { in: 25 };
       }
     }
+    if (s.study && (s.study.p += dt / (s.tech[s.study.k] ? 35 : 22)) >= 1) this.learned(s.study.k);
+    for (const k in PRICE) s.price[k] += (PRICE[k] - s.price[k]) * Math.min(1, dt / 45);
     if (s.siege) {
-      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, 3 + Math.ceil(s.raids * .6), 1 + Math.floor(s.raids / 3)); this.say('siege'); } }
+      if (s.siege.in > 0) { s.siege.in -= dt; if (s.siege.in <= 0) { for (let i = 0; i < 4; i++) this.spawn(i, Math.round((3 + s.raids * .6) * this.level.size), Math.round((1 + s.raids / 4) * this.level.size)); this.say('siege'); } }
       else if (!this.foes.length) { s.over = 'won'; this.say('won'); }
     }
     if (s.bell) { if (this.foes.length) s.bellFoes = true; else if (s.bellFoes) this.ring(false); } // danger over: back to work
@@ -275,7 +317,7 @@ export class Game {
   }
   raid() {
     const s = this.s; s.raids++; const n = s.raids, side = s.side;
-    this.spawn(side, 1 + n * 2, Math.floor(n / 2)); this.say('raid', { side });
+    this.spawn(side, Math.round((1 + n * 2) * this.level.size), Math.floor(n / 2 * this.level.size)); this.say('raid', { side });
     s.side = Math.floor(this.rnd() * 4);
   }
   spawn(side, raiders, brutes) {
@@ -307,7 +349,7 @@ export class Game {
     const pow = b.k === 'tower' ? 9 : b.k === 'castle' ? 4 + 5 * this.s.stage : 0;
     if (pow && (b.cd -= dt) <= 0) {
       const c = mid(b), f = this.nearFoe(c, b.k === 'tower' ? 6.5 : 7.5);
-      if (f) { b.cd = 1; f.hp -= pow + Math.min(12, this.inside(b)) * (b.k === 'tower' ? 1.5 : 1); this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
+      if (f) { b.cd = 1; f.hp -= pow * this.boost('arrows') + Math.min(12, this.inside(b)) * (b.k === 'tower' ? 1.5 : 1); this.say('arrow', { x: c.x, y: c.y - (b.k === 'tower' ? 1.4 : 2.4), tx: f.x, ty: f.y - .4 }); }
     }
   }
   rally(b, u) { if (this.s.nodes[b.rally]) this.gather([u], b.rally); else if (b.rallyKind) { u.kind = b.rallyKind; const n = this.nearNode(u.kind, b.rally % W, Math.floor(b.rally / W), u); if (n) this.toNode(u, n.key); } }
@@ -342,14 +384,14 @@ export class Game {
         const n = s.nodes[u.at]; if (!n) { if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u); break; }
         const res = NODE[n.k][0]; if (u.load !== res) { u.load = res; u.n = 0; }
         u.busy = true; u.dir = (u.at % W + .5) >= u.x ? 1 : -1;
-        if (u.cd <= 0) { u.cd = n.k === 'ore' ? 1.15 : .85; u.n++; this.say('work', { x: u.x, y: u.y, k: n.k }); if (--n.a <= 0) { delete s.nodes[u.at]; this.say('gone', { key: u.at }); } }
+        if (u.cd <= 0) { u.cd = (n.k === 'ore' ? 1.15 : .85) / (1 + .2 * s.tech.tools); u.n++; this.say('work', { x: u.x, y: u.y, k: n.k }); if (--n.a <= 0) { delete s.nodes[u.at]; this.say('gone', { key: u.at }); } }
         if (u.n >= CARRY) this.toDrop(u); break;
       }
       case 'farm': {
         const b = this.byId.get(u.at); if (!b) { u.do = 'idle'; break; }
         if (!this.walk(u, dt)) break;
         if (u.load !== 'food') { u.load = 'food'; u.n = 0; }
-        u.busy = true; if (u.cd <= 0) { u.cd = 1.05; u.n++; this.say('work', { x: u.x, y: u.y, k: 'farm' }); } if (u.n >= CARRY) this.toDrop(u); break;
+        u.busy = true; if (u.cd <= 0) { u.cd = 1.05 / (1 + .2 * s.tech.tools); u.n++; this.say('work', { x: u.x, y: u.y, k: 'farm' }); } if (u.n >= CARRY) this.toDrop(u); break;
       }
       case 'return': {
         const b = this.byId.get(u.to); if (!b) { this.toDrop(u); break; }
@@ -360,7 +402,7 @@ export class Game {
         if (!this.walk(u, dt)) break;
         u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = .65; this.say('work', { x: u.x, y: u.y, k: 'build' }); }
         if (b.done < 1) { const p = Math.min(dt / BUILD[b.k].time, 1 - b.done); b.done += p; b.hp = Math.min(b.max, b.hp + p * b.max * .9); if (b.done > .9999) { b.done = 1; this.say('built', { x: mid(b).x, y: mid(b).y, k: b.k }); this.after(u, b); } }
-        else { b.hp = Math.min(b.max, b.hp + 14 * dt); if (b.hp >= b.max) this.after(u, b); } break;
+        else { b.hp = Math.min(b.max, b.hp + 14 * this.boost('masonry') ** 2 * dt); if (b.hp >= b.max) this.after(u, b); } break;
       }
       case 'attack': {
         const f = this.byId.get(u.at); if (!f || f.hp <= 0) { u.do = 'idle'; u.path = []; break; }
@@ -386,7 +428,7 @@ export class Game {
   }
   fight(u, f, dt) {
     const d = UNIT[u.k];
-    if (dist(u, f) <= d.range) { u.path = []; u.busy = true; u.dir = f.x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = d.rate; f.hp -= d.dmg; this.hit(u, f); } return; }
+    if (dist(u, f) <= d.range) { u.path = []; u.busy = true; u.dir = f.x >= u.x ? 1 : -1; if (u.cd <= 0) { u.cd = d.rate; f.hp -= d.dmg * (u.k === 'spearman' ? this.boost('steel') : u.k === 'archer' ? this.boost('arrows') : 1); this.hit(u, f); } return; }
     if ((u.re = (u.re || 0) - dt) <= 0 || !u.path.length) { u.re = .7; u.path = this.route(u, { x: Math.floor(f.x), y: Math.floor(f.y), s: 1, on: true }, !!d.foe); }
     this.walk(u, dt);
   }

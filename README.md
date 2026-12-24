@@ -25,6 +25,8 @@ Then open http://localhost:8000. There is nothing to install or build.
 
     node test/play.mjs
 
-A scripted player finishes whole games and checks that the game can be won, can be lost, and survives saving.
+Five scripted players with different strategies finish whole games on every difficulty. The test checks that
+each strategy can win on normal, that hard is harder, and that saves still load. It takes a minute or two;
+`node test/play.mjs 3` is quicker.
 
 See [PLAN.md](PLAN.md) for the roadmap.

@@ -1,5 +1,5 @@
 // Input, panels, saving and the frame loop.
-import { Game, BUILD, UNIT, STAGES, SHELTER, W, H, size, mid } from './sim.js';
+import { Game, BUILD, UNIT, STAGES, SHELTER, LEVELS, TECH, LOT, W, H, size, mid } from './sim.js';
 import { draw, minimap, art, T } from './draw.js';
 import { Sound } from './sound.js';
 
@@ -11,7 +11,7 @@ const icon = k => `<svg class="i" viewBox="0 0 20 20" fill="${HUE[k]}" role="img
 const cost = c => `<span class="cost">${Object.entries(c).map(([k, n]) => `<span class="${game.s.res[k] < n ? 'short' : ''}">${icon(k)}${n}</span>`).join('')}</span>`;
 
 let game, view = { x: W / 2, y: H / 2, z: 1 }, playing = false, paused = false, speed = 1, vw = 0, vh = 0, time = 0, last = 0;
-const ui = { sel: new Set(), bld: 0, node: null, ghost: null, box: null, fx: [], hot: {}, menu: false, grouping: false, hurt: {}, push: {} };
+const ui = { sel: new Set(), bld: 0, node: null, ghost: null, box: null, fx: [], hot: {}, menu: false, grouping: false, ups: false, hurt: {}, push: {} };
 const calm = matchMedia('(prefers-reduced-motion:reduce)').matches; let shake = 0, alert = null, alertAt = -99;
 
 // ---- goals double as the tutorial
@@ -22,6 +22,7 @@ const GOALS = [
   [() => 'Build a farm', 'Berries run out, farms never do', g => has(g, 'farm')],
   [() => 'Build a tower', 'The first raid comes on the second night', g => has(g, 'tower')],
   [() => 'Raise the timber hall', 'Tap your camp to see the cost', g => g.s.stage >= 1],
+  [() => 'Choose an upgrade', 'Tap your hall, then Upgrades', g => g.s.study || Object.values(g.s.tech).some(Boolean)],
   [g => `Train 4 soldiers (${g.people.length - count(g)})`, 'You need a barracks first', g => g.people.length - count(g) >= 4],
   [() => 'Raise the stone keep', 'A storehouse next to rock speeds up stone', g => g.s.stage >= 2],
   [() => 'Raise the castle', 'It calls the final siege, so prepare first', g => g.s.stage >= 3],
@@ -54,7 +55,7 @@ function demo() { // the title screen shows a finished castle at work
   view = { x: W / 2, y: H / 2 - .3, z: Math.max(.75, Math.min(1.5, vw / 480)) };
 }
 function start(saved) {
-  game = saved ? new Game(0, saved) : new Game(Math.floor(Math.random() * 1e6));
+  game = saved ? new Game(0, saved) : new Game(Math.floor(Math.random() * 1e6), null, lvl);
   Object.assign(ui, { bld: 0, node: null, ghost: null, box: null, fx: [], menu: false, grouping: false, hurt: {}, push: {} }); alert = null; alertAt = -99; shake = 0; ui.sel.clear();
   view = { x: W / 2, y: H / 2, z: vw < 700 ? 1 : 1.35 }; playing = true; paused = false; $('title').hidden = true; chrome(true); refresh(); save();
 }
@@ -62,6 +63,9 @@ function chrome(on) { for (const i of ['top', 'info', 'side', 'dock']) $(i).hidd
 function title(head, text) {
   playing = false; chrome(false); $('title').hidden = false; $('tHead').textContent = head; $('tText').textContent = text; $('tOld').hidden = !load(); $('tHelp').hidden = head !== 'Keepstone';
 }
+let lvl = 1; try { lvl = LEVELS[localStorage.getItem('keepstone-level')] ? +localStorage.getItem('keepstone-level') : 1; } catch { /* default: normal */ }
+function showLevel() { $('lvl').innerHTML = LEVELS.map((l, i) => `<button data-n="${i}" aria-pressed="${i === lvl}">${l.name}</button>`).join(''); $('lvlInfo').textContent = LEVELS[lvl].info; }
+$('lvl').onclick = e => { const n = e.target.dataset.n; if (n == null) return; lvl = +n; try { localStorage.setItem('keepstone-level', n); } catch { /* not remembered */ } showLevel(); say('tap'); }; showLevel();
 $('tGo').onclick = () => start(); $('tOld').onclick = () => start(load());
 
 // ---- messages
@@ -96,13 +100,14 @@ function listen() {
     else if (e.type === 'built' || e.type === 'born') fx({ type: 'puff', x: e.x, y: e.y, n: 9, r: 1.2, c: '#fff6cf', d: .6 });
     if (!playing) continue;
     if (e.type === 'built' && e.k !== 'wall') toast(`${BUILD[e.k].name} finished`);
+    if (e.type === 'tech') { say('built'); toast(`${TECH[e.k].name} ready`); }
     if (e.type === 'raid') { const f = game.foes[0]; toast(`Raiders from the ${SIDES[e.side]}!${game.s.raids < 3 ? ' Ring the bell to shelter villagers' : ''}`, 1, f && { x: f.x, y: f.y }); }
     if (e.type === 'siege') toast('The siege has begun, on every side!', 1, { x: W / 2, y: H / 2 });
     if (e.type === 'bell') toast('Villagers are taking shelter'); if (e.type === 'clear') toast('All clear. Back to work');
     if (e.type === 'lost') { shake = 1; for (let i = 0; i < 6; i++) fx({ type: 'puff', x: W / 2 + (i % 3 - 1) * 1.4, y: H / 2 + (i % 2) - 1, n: 18, r: 3, c: '#8d8576', d: 1.6, t: time + i * .12 }); }
     if (e.type === 'stage') { toast(e.stage === 3 ? 'The castle stands! The siege is coming' : `${STAGES[e.stage].name} finished`); fx({ type: 'puff', x: W / 2, y: H / 2, n: 24, r: 4, c: '#fff6cf', d: 1.4 }); }
     if (e.type === 'idle') toast({ berry: 'No berries left nearby. Build a farm', tree: 'No trees left nearby', rock: 'No rock left nearby', ore: 'No gold left nearby' }[e.kind]);
-    if (e.type === 'won' || e.type === 'lost') { const m = Math.round(game.s.t / 60), s = game.s; wipe(); setTimeout(() => e.type === 'won' ? title('Victory', `Your castle stands after ${s.raids} raids and a siege. ${m} minutes, ${s.killed} raiders beaten.`) : title('Fallen', `Your ${STAGES[s.stage].name.toLowerCase()} fell on day ${game.day}. Towers near the edge of town buy you time.`), 1600); }
+    if (e.type === 'won' || e.type === 'lost') { const m = Math.round(game.s.t / 60), s = game.s; wipe(); setTimeout(() => e.type === 'won' ? title(s.lvl === 2 ? 'Legend' : 'Victory', `${game.level.name} beaten. Your castle stands after ${s.raids} raids and a siege. ${m} minutes, ${s.killed} raiders beaten.`) : title('Fallen', `Your ${STAGES[s.stage].name.toLowerCase()} fell on day ${game.day}. Towers near the edge of town buy you time.`), 1600); }
   }
   ui.fx = ui.fx.filter(e => time - e.t < e.d);
 }
@@ -110,7 +115,7 @@ function listen() {
 // ---- panels
 let dirty = true;
 const selected = () => [...ui.sel].map(i => game.byId.get(i)).filter(u => u && u.hp > 0 && 'do' in u);
-const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.menu = false; ui.ghost = null; dirty = true; };
+const clear = () => { ui.sel.clear(); ui.bld = 0; ui.node = null; ui.menu = false; ui.ups = false; ui.ghost = null; dirty = true; };
 const pick = us => { clear(); us.forEach(u => ui.sel.add(u.id)); };
 const head = t => `<header><h2>${t}</h2><button data-a="close" aria-label="Close">✕</button></header>`;
 const trainBtn = (b, k) => `<button class="card" data-a="train" data-k="${k}"><span>Train ${UNIT[k].name.toLowerCase()}</span>${cost(UNIT[k].cost)}</button>`;
@@ -128,13 +133,17 @@ function panel() {
     if (!by.villager) h += `<div class="row" style="margin-top:10px;grid-template-columns:repeat(3,1fr)">${[1, 2, 3].map(n => `<button data-a="squad" data-n="${n}">${us.every(u => u.sq === n) ? 'Leave' : 'Squad'} ${n}</button>`).join('')}</div>`;
   } else if (b) {
     h = head(b.k === 'castle' ? STAGES[s.stage].name : BUILD[b.k].name);
-    if (b.k === 'castle') {
+    if (b.k === 'castle' && ui.ups) {
+      h = head('Upgrades').replace('data-a="close" aria-label="Close">✕', 'data-a="ups" aria-label="Back">‹') + (s.study ? `<p>Working on ${TECH[s.study.k].name.toLowerCase()}</p><div class="track"><i id="sbar"></i></div>` : '<p>One at a time. The second step needs the stone keep.</p>');
+      h += `<div class="cards two">${Object.entries(TECH).map(([k, t]) => { const n = s.tech[k], c = t.cost[n], lock = c && s.stage < n + 1; return `<button class="card" data-a="study" data-k="${k}" ${!c || s.study || lock ? 'disabled' : ''}><span>${t.name}${n ? ' ' + 'I'.repeat(n) : ''}</span><small>${t.info}</small>${!c ? '<small>Complete</small>' : lock ? `<small>Needs the ${STAGES[n + 1].name.toLowerCase()}</small>` : cost(c)}</button>`; }).join('')}</div>`;
+    } else if (b.k === 'castle') {
       h += queue(b); const nx = STAGES[s.stage + 1];
       if (s.up) h += `<p>Raising the ${nx.name.toLowerCase()}</p><div class="track"><i id="ubar"></i></div>`;
       h += `<div class="row">${trainBtn(b, 'villager')}${nx && !s.up ? `<button class="card go" data-a="raise"><span>Raise ${nx.name.toLowerCase()}</span>${cost(nx.cost).replace(/#d5d8e2/g, '#7c8194').replace(/#ffd23f/g, '#a87400').replace(/#ff7d92/g, '#c42847').replace(/#d59a5e/g, '#8a5526')}</button>` : ''}</div>`;
+      h += s.stage ? `<button style="width:100%;margin-top:8px" data-a="ups">Upgrades${s.study ? `: ${TECH[s.study.k].name.toLowerCase()} under way` : ''}</button>` : '';
       h += `<p style="margin:10px 0 0">${nx && !s.up ? nx.info + '. ' : ''}${b.rally != null ? `New villagers go to ${({ tree: 'wood', rock: 'stone', ore: 'gold', berry: 'berries' })[b.rallyKind]}.` : `${coarse ? 'Tap' : 'Right-click'} a tree or rock now to send new villagers there.`}</p>`;
     } else {
-      if (b.done < 1) h += '<p>Under construction.</p>'; else if (b.k === 'barracks') h += queue(b) + `<div class="row" style="margin-bottom:8px">${trainBtn(b, 'spearman')}${trainBtn(b, 'archer')}</div><p>${b.post ? 'New soldiers go to the flag.' : 'New soldiers wait at the door.'} ${coarse ? 'Tap' : 'Right-click'} the ground to ${b.post ? 'move the flag' : 'plant a flag for them'}.</p>`; else h += `<p>${BUILD[b.k].info}.${b.k === 'house' || b.k === 'tower' ? ` Shelters ${SHELTER[b.k]} villagers when the bell rings.` : ''}${b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? ' Nobody works here yet.' : ''}</p>`;
+      if (b.done < 1) h += '<p>Under construction.</p>'; else if (b.k === 'market') h += '<p>Prices shift as you trade, then settle again.</p><div class="trade">' + ['food', 'wood', 'stone'].map(k => `<span>${icon(k)}${LOT}</span><button data-a="trade" data-k="${k}"><span>Sell for ${game.sellFor(k)}${icon('gold')}</span></button><button data-a="trade" data-k="${k}" data-buy="1"><span>Buy for ${game.buyFor(k)}${icon('gold')}</span></button>`).join('') + '</div>'; else if (b.k === 'barracks') h += queue(b) + `<div class="row" style="margin-bottom:8px">${trainBtn(b, 'spearman')}${trainBtn(b, 'archer')}</div><p>${b.post ? 'New soldiers go to the flag.' : 'New soldiers wait at the door.'} ${coarse ? 'Tap' : 'Right-click'} the ground to ${b.post ? 'move the flag' : 'plant a flag for them'}.</p>`; else h += `<p>${BUILD[b.k].info}.${b.k === 'house' || b.k === 'tower' ? ` Shelters ${SHELTER[b.k]} villagers when the bell rings.` : ''}${b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? ' Nobody works here yet.' : ''}</p>`;
       h += `<div class="row">${b.done < 1 || b.hp < b.max ? `<button data-a="help">${b.done < 1 ? 'Send a builder' : 'Repair'}</button>` : b.k === 'farm' && !(b.w && game.byId.has(b.w)) ? '<button class="go" data-a="help">Send a villager</button>' : ''}<button data-a="raze">${b.done < 1 ? 'Cancel' : 'Tear down'}</button></div>`;
     }
   } else if (n) {
@@ -160,10 +169,10 @@ function refresh() {
   if (qs !== squadSig) { squadSig = qs; $('squads').innerHTML = squads.map((c, i) => c ? `<button data-n="${i + 1}" aria-label="Squad ${i + 1}, ${c} soldiers"><b>${i + 1}</b> · ${c}</button>` : '').join(''); }
   if (performance.now() > toastEnd) $('toast').hidden = true;
   // Rebuild the panel only when something it shows has changed, so taps never land on a vanishing button
-  const b = ui.bld && game.byId.get(ui.bld), costs = b?.k === 'castle' ? [UNIT.villager.cost, STAGES[s.stage + 1]?.cost] : b?.k === 'barracks' ? [UNIT.spearman.cost, UNIT.archer.cost] : ui.ghost ? [BUILD[ui.ghost.k].cost] : ui.menu ? Object.values(BUILD).map(d => d.cost) : [];
-  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, s.nodes[ui.node]?.a, s.stage, !!s.up, costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
+  const b = ui.bld && game.byId.get(ui.bld), costs = b?.k === 'castle' ? [UNIT.villager.cost, STAGES[s.stage + 1]?.cost, ...Object.keys(TECH).map(k => TECH[k].cost[s.tech[k]])] : b?.k === 'barracks' ? [UNIT.spearman.cost, UNIT.archer.cost] : ui.ghost ? [BUILD[ui.ghost.k].cost] : ui.menu ? Object.values(BUILD).map(d => d.cost) : [];
+  const now = [ui.menu, ui.ghost?.k, [...ui.sel].filter(i => game.byId.has(i)), selected().map(u => u.sq), ui.bld, b && [b.done >= 1, b.hp < b.max, b.q?.join(), b.rally, !!b.post, b.w && game.byId.has(b.w)], ui.node, s.nodes[ui.node]?.a, s.stage, !!s.up, ui.ups, s.study?.k, Object.values(s.tech), b?.k === 'market' && ['food', 'wood', 'stone'].map(k => [game.sellFor(k), game.buyFor(k)]), costs.map(c => c && Object.entries(c).map(([k, n]) => s.res[k] >= n))].join('|');
   if ((dirty || now !== sig) && !holding) { sig = now; dirty = false; if (ui.bld && !b) ui.bld = 0; if (ui.node != null && !s.nodes[ui.node]) ui.node = null; panel(); }
-  if ($('qbar') && b?.q?.length) $('qbar').style.width = b.qt / UNIT[b.q[0]].time * 100 + '%'; if ($('ubar') && s.up) $('ubar').style.width = s.up.p * 100 + '%';
+  if ($('qbar') && b?.q?.length) $('qbar').style.width = b.qt / UNIT[b.q[0]].time * 100 + '%'; if ($('ubar') && s.up) $('ubar').style.width = s.up.p * 100 + '%'; if ($('sbar') && s.study) $('sbar').style.width = s.study.p * 100 + '%';
 }
 const lack = c => { const k = Object.keys(c).find(k => game.s.res[k] < c[k]); return `Not enough ${k}`; };
 const hands = (p, n) => { const v = game.s.units.filter(u => u.k === 'villager' && u.do !== 'build'), near = (a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y); const f = v.filter(u => u.do === 'idle').sort(near); return (f.length ? f : v.sort(near)).slice(0, n); };
@@ -175,6 +184,9 @@ $('panel').onclick = e => {
   if (d.a === 'ghost') { if (!game.can(BUILD[d.k].cost)) return toast(lack(BUILD[d.k].cost), 1); const keep = selected(); clear(); keep.forEach(u => u.k === 'villager' && ui.sel.add(u.id)); ui.ghost = { k: d.k, ...free(d.k) }; }
   if (d.a === 'place') place();
   if (d.a === 'train') { const r = game.train(b, d.k); if (r) toast(r === 'room' ? 'No room. Build a house' : r === 'queue' ? 'The queue is full' : lack(UNIT[d.k].cost), 1); }
+  if (d.a === 'ups') ui.ups = !ui.ups;
+  if (d.a === 'study') { const r = game.study(d.k); if (r === 'cost') toast(lack(TECH[d.k].cost[game.s.tech[d.k]]), 1); }
+  if (d.a === 'trade') { if (game.trade(d.k, !!d.buy)) say('gain'); else toast(d.buy ? 'Not enough gold' : `You need ${LOT} ${d.k} to sell`, 1); }
   if (d.a === 'raise' && !game.raise()) toast(lack(STAGES[game.s.stage + 1].cost), 1);
   if (d.a === 'raze') { game.demolish(b); ui.bld = 0; }
   if (d.a === 'help') game.work(hands(mid(b), 1), b);
