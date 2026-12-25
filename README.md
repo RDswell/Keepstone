@@ -1,5 +1,7 @@
 # Keepstone
 
+**Play now: https://rdswell.github.io/Keepstone/** (the capital K matters)
+
 A small real-time strategy game for phone and desktop browsers. Gather food, wood, stone and gold,
 raise a camp into a castle, and hold it through the night raids.
 

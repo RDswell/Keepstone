@@ -119,7 +119,7 @@ function chalLine() { // the challenge being played, and how it is going
   return `<small style="color:var(--go)">${c.name}: ${c.limit ? (left > 0 ? `${mmss(left)} left` : 'time is up') : c.id === 'hunt' ? `${game.s.quelled} of 2 camps cleared` : c.info.toLowerCase()}</small>`;
 }
 // ---- playing a friend. The host's phone runs the match; the guest's sends orders and is told what it may see
-const HOME = 'https://rdswell.github.io/keepstone/'; let duel = null, wakeLock = null;
+const HOME = 'https://rdswell.github.io/Keepstone/'; let duel = null, wakeLock = null;
 const WHY = { service: 'Could not reach the meeting service. Check your connection and try again.', code: 'No room with that code. Check it with your friend, and that their screen is still open.', reach: 'Your phones could not find each other. Some mobile networks block this: try the same Wi-Fi.', full: 'That room already has two players.', version: 'One of you has an older version. Both reload the page and try again.' };
 const waitText = t => { $('hold').hidden = !t; $('hold').firstElementChild.textContent = t || ''; };
 function leaveDuel() { if (!duel) return; duel.link?.send({ bye: 1 }); const l = duel.link; setTimeout(() => l?.close(), 150); duel = null; waitText(''); wakeLock?.release?.().catch(() => {}); wakeLock = null; }

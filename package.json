@@ -1,1 +1,1 @@
-{"name":"keepstone","version":"0.9.0","private":true,"type":"module","scripts":{"test":"node test/play.mjs && node test/duel.mjs"}}
+{"name":"keepstone","version":"0.9.1","private":true,"type":"module","scripts":{"test":"node test/play.mjs && node test/duel.mjs"}}
