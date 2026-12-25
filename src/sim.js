@@ -320,6 +320,47 @@ export class Game {
       else this.move([u], mid(b).x, b.y + size(b) + .5);
     }
   }
+  // ---- jobs: who works on what, without having to find a tree on the map
+  static JOBS = { food: ['farm', 'berry'], wood: ['tree'], stone: ['rock'], gold: ['ore'] };
+  jobOf(u) { if (u.k !== 'villager' || u.do === 'idle' || u.do === 'move' || !u.kind) return null; for (const r in Game.JOBS) if (Game.JOBS[r].includes(u.kind)) return r; return null; }
+  get jobs() { const n = { food: 0, wood: 0, stone: 0, gold: 0 }; for (const u of this.s.units) { const j = this.jobOf(u); if (j) n[j]++; } return n; }
+  give(u, res) { // finds the villager a place to do this; false when there is none
+    const c = mid(this.castle);
+    if (res === 'food') { const f = this.s.blds.filter(f => f.k === 'farm' && f.done >= 1 && (!f.w || f.w === u.id || !this.byId.has(f.w))).sort((p, q) => dist(mid(p), u) - dist(mid(q), u))[0]; if (f) return this.farm(u, f); }
+    const kind = { food: 'berry', wood: 'tree', stone: 'rock', gold: 'ore' }[res], stores = this.s.blds.filter(b => b.k === 'store' && b.done >= 1).map(mid); let best = null;
+    for (const p of [c, ...stores]) { const n = this.nearNode(kind, p.x, p.y, u, null, p === c ? 24 : 9); if (n) { const d = Math.hypot(n.key % W - p.x, Math.floor(n.key / W) - p.y); if (!best || d < best.d) best = { d, n }; } }
+    if (!best) return false; u.kind = kind; this.toNode(u, best.n.key); return u.do === 'gather';
+  }
+  get wants() { // how many hands each job deserves right now: more for what the next step of the castle lacks, fewer for what lies in heaps
+    const s = this.s, w = { food: .34, wood: .34, stone: .2, gold: s.stage ? .1 : 0 }, next = STAGES[s.stage + 1]?.cost || {};
+    for (const r in w) { const lack = (next[r] || 0) - s.res[r]; if (lack > 0) w[r] *= 1 + Math.min(1.2, lack / 180); else if (s.res[r] > 350) w[r] *= .35; } if (s.res.food < 90) w.food *= 1.5; return w;
+  }
+  balance() { // share everyone out again
+    let moved = 0; const shut = new Set(); for (const u of this.idle) if (this.pickJob(u)) moved++;
+    for (let i = 0; i < 12; i++) {
+      const n = this.jobs, w = this.wants, all = Object.values(n).reduce((a, b) => a + b, 0), sum = Object.values(w).reduce((a, b) => a + b, 0), gap = Object.keys(w).filter(r => !shut.has(r)).map(r => [n[r] - w[r] / sum * all, r]).sort((a, b) => b[0] - a[0]), [over, a] = gap[0], [under, b] = gap.at(-1);
+      if (gap.length < 2 || over < .6 || under > -.6) break; const u = this.s.units.find(u => this.jobOf(u) === a && !u.n) || this.s.units.find(u => this.jobOf(u) === a), kind = u.kind, at = u.at; if (!this.give(u, b)) { u.kind = kind; u.at = at; this.resume(u); shut.add(b); continue; } moved++;
+    }
+    return moved;
+  }
+  // Rough strength of the town against what is coming, for the hints
+  get strength() { let p = 1 + this.s.stage * .8; for (const u of this.s.units) p += { spearman: 1, archer: .9 }[u.k] || 0; for (const b of this.s.blds) if (b.k === 'tower' && b.done >= 1) p += 1.6; return p; }
+  get danger() { const p = this.plan(); return 1.25 * (p.raider * .55 + p.bowman * .6 + p.brute * 1.5 + p.ram * 1.7 + (p.warlord || 0) * 6); }
+  pickJob(u) { // the job that is shortest of hands
+    const n = this.jobs, want = this.wants;
+    for (const r of Object.keys(want).filter(r => want[r]).sort((a, b) => n[a] / want[a] - n[b] / want[b])) if (this.give(u, r)) return true;
+    u.do = 'idle'; return false;
+  }
+  shift(res, d) { // one more or one fewer on a job. More: an idle villager first, else one from the most crowded job
+    const v = this.s.units.filter(u => u.k === 'villager' && u.do !== 'build' && u.do !== 'hide'), n = this.jobs;
+    if (d < 0) { const u = v.find(u => this.jobOf(u) === res && !u.n) || v.find(u => this.jobOf(u) === res); if (!u) return 'none'; this.leaveFarm(u); u.do = 'idle'; u.kind = null; u.path = []; return ''; }
+    const from = Object.keys(n).filter(r => r !== res && n[r]).sort((a, b) => n[b] - n[a])[0], u = v.find(u => u.do === 'idle') || v.find(u => from && this.jobOf(u) === from && !u.n) || v.find(u => from && this.jobOf(u) === from);
+    if (!u) return 'none'; const was = { do: u.do, kind: u.kind, at: u.at }; if (this.give(u, res)) return ''; if (was.do !== 'idle' && u.do !== was.do) { u.kind = was.kind; u.at = was.at; this.resume(u); } return 'nowhere';
+  }
+  // Bring the next raid on now. You give up the time, and are paid for your nerve
+  get bold() { return this.s.over || this.s.siege || this.foes.length || this.nextRaid < 12 ? 0 : Math.round(this.nextRaid * .22); }
+  callRaid() { const g = this.bold; if (!g) return 0; this.s.res.gold += g; this.s.t += this.nextRaid - .5; this.say('called', { n: g }); return g; }
+
   // ---- the bell: villagers drop everything and take shelter, then go back to what they were doing
   ring(on = !this.s.bell) {
     if (on === !!this.s.bell) return; this.s.bell = on; this.s.bellFoes = false; this.say(on ? 'bell' : 'clear');
@@ -331,8 +372,9 @@ export class Game {
     const b = this.s.blds.filter(b => SHELTER[b.k] && b.done >= 1 && (n[b.id] || 0) < SHELTER[b.k]).sort((p, q) => gap(u, rect(p)) - gap(u, rect(q)))[0] || this.castle;
     u.do = 'hide'; u.in = 0; u.shel = b.id; u.path = this.route(u, rect(b));
   }
+  flee(u) { if (this.s.bell || u.do === 'hide') return; this.hide(u); u.scared = true; } // a villager in danger runs for cover without waiting for the bell
   unhide(u) {
-    const w = u.was || { do: 'idle' }, b = this.byId.get(w.at); u.was = null; u.in = 0; u.path = []; u.at = w.at;
+    u.scared = false; const w = u.was || { do: 'idle' }, b = this.byId.get(w.at); u.was = null; u.in = 0; u.path = []; u.at = w.at;
     if (w.do === 'build') return b?.max ? this.work([u], b) : this.after(u, null);
     if (w.do === 'idle' || w.do === 'move' || w.do === 'attack' || !u.kind) { u.do = 'idle'; return; }
     if (u.n >= CARRY / 2) this.toDrop(u); else this.resume(u);
@@ -446,7 +488,7 @@ export class Game {
       b.qt += dt * (b.k === 'castle' && this.s.stage ? 1.35 : 1);
       if (b.qt >= UNIT[b.q[0]].time) {
         const k = b.q.shift(); b.qt = 0; const u = this.addUnit(k, mid(b).x + this.rnd() - .5, b.y + size(b) + .4); this.say('born', { x: u.x, y: u.y });
-        if (k === 'villager' && this.s.bell) this.hide(u); else if (b.rally != null && k === 'villager') this.rally(b, u); else if (b.post) this.move([u], b.post.x + this.rnd() * 1.6 - .8, b.post.y + this.rnd() * 1.6 - .8); else { u.px = u.x; u.py = u.y; }
+        if (k === 'villager' && this.s.bell) this.hide(u); else if (k === 'villager' && b.rally == null && this.s.auto) this.pickJob(u); else if (b.rally != null && k === 'villager') this.rally(b, u); else if (b.post) this.move([u], b.post.x + this.rnd() * 1.6 - .8, b.post.y + this.rnd() * 1.6 - .8); else { u.px = u.x; u.py = u.y; }
       }
     }
     const pow = b.k === 'tower' ? 9 : b.k === 'castle' ? 4 + 5 * this.s.stage : 0;
@@ -467,7 +509,7 @@ export class Game {
     if (u.kind === 'farm') { const f = this.byId.get(u.at); if (f?.k === 'farm') return this.farm(u, f); u.do = 'idle'; return; }
     if (this.s.nodes[u.at]?.k === u.kind) return this.toNode(u, u.at);
     const a = u.at ?? 0, n = this.nearNode(u.kind, a % W, Math.floor(a / W), u) || this.nearNode(u.kind, u.x, u.y, u, null, 22);
-    if (n) this.toNode(u, n.key); else { u.do = 'idle'; this.say('idle', { x: u.x, y: u.y, kind: u.kind }); }
+    if (n) this.toNode(u, n.key); else if (this.s.auto && this.pickJob(u)) this.say('moved', { kind: 'berry' }); else { u.do = 'idle'; this.say('idle', { x: u.x, y: u.y, kind: u.kind }); }
   }
   bank(u) {
     const r = u.load; if (u.n && r) { this.s.res[r] += u.n; this.s.gathered += u.n; this.say('gain', { x: u.x, y: u.y, n: u.n, r }); } u.n = 0;
@@ -479,6 +521,7 @@ export class Game {
     switch (u.do) {
       case 'hide': {
         const b = this.byId.get(u.shel); if (!b) { u.in = 0; this.hide(u); break; }
+        if (u.scared && !this.s.bell && u.in && !this.nearFoe(u, 9)) { this.unhide(u); break; }
         if (!u.in && this.walk(u, dt)) { if (gap(u, rect(b)) < 1.6) u.in = b.id; else this.hide(u); } break;
       }
       case 'move': {
@@ -515,7 +558,7 @@ export class Game {
         this.fight(u, f, dt); break;
       }
       default: { // idle: soldiers look after their surroundings, then go back to their post
-        if (u.k === 'villager') { const f = this.nearFoe(u, 3); if (f) this.attack([u], f); break; }
+        if (u.k === 'villager') { if (this.nearFoe(u, 3)) this.flee(u); break; }
         const f = this.nearFoe(u, 8); if (f) { this.attack([u], f); break; }
         if (Math.hypot(u.x - u.px, u.y - u.py) > 1.5 && !u.path.length) u.path = this.route(u, { x: Math.floor(u.px), y: Math.floor(u.py), s: 1 });
         this.walk(u, dt);
@@ -539,7 +582,9 @@ export class Game {
     if ((u.re = (u.re || 0) - dt) <= 0 || !u.path.length) { u.re = .7; u.path = this.route(u, { x: Math.floor(f.x), y: Math.floor(f.y), s: 1, on: true }, !!d.foe); }
     this.walk(u, dt);
   }
-  hit(u, f) { if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: f.x, ty: f.y - .4 }); else this.say('hit', { x: f.x, y: f.y, id: f.id, dir: u.dir }); }
+  hit(u, f) {
+    if (f.k === 'villager' && f.do !== 'attack') this.flee(f);
+    if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: f.x, ty: f.y - .4 }); else this.say('hit', { x: f.x, y: f.y, id: f.id, dir: u.dir }); }
   smash(u, b) {
     u.busy = true; u.dir = mid(b).x >= u.x ? 1 : -1;
     if (u.cd <= 0) { u.cd = UNIT[u.k].rate; b.hp -= UNIT[u.k].wreck || UNIT[u.k].dmg; if (UNIT[u.k].range > 2) this.say('arrow', { x: u.x, y: u.y - .6, tx: mid(b).x, ty: mid(b).y - .5 }); this.say('smash', { x: (u.x + mid(b).x) / 2, y: (u.y + mid(b).y) / 2, id: b.id, k: b.k }); }

@@ -30,6 +30,7 @@ Each milestone ends in a playable build. A milestone is finished when its "done 
 | 0.5 (done) | Better enemies | Bowmen, rams that shrug off arrows, raiders that look for weak walls, raid forecasts, a warlord who leads the final siege | Towers alone no longer win |
 | 0.6 (done) | A new look | Every building, plant and character modelled in 3D and rendered to sprites; flowing water, day and night light, smoke, flags, clouds | The game looks good enough to show a friend |
 | 0.7 (done) | Reasons to return | Six challenges, a daily map, best times, an endless mode, six castle styles to earn | A second game starts within a minute of the first |
+| 0.8 (done) | First-time players | Villagers find their own work, a Jobs panel, hints that react and can be tapped, calling a raid early, villagers who run from danger | Someone who only follows the hints wins on Easy |
 | Later | Multiplayer | Two players, sharing the same rules code | Only if single player holds up |
 
 After each milestone: play it, write down the three most boring or confusing moments, and fix those before starting the next.

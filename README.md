@@ -20,7 +20,7 @@ Then open http://localhost:8000. There is nothing to install or build.
 | Many people | Group, then drag a box | Drag a box, Shift-click to add |
 | Squads | Choose soldiers, then Squad 1 to 3 | Ctrl+1 to 3 to set, 1 to 3 to choose |
 | Shelter villagers | Bell | H |
-| Shortcuts | | B build, I idle, M army, G group, P pause, Esc cancel |
+| Shortcuts | | B build, I jobs, M army, G group, P pause, Esc cancel |
 
 ## Ways to play
 
@@ -53,6 +53,13 @@ Raiders break in where a wall is weakest and least covered by towers. Tap the da
 All pictures are made from 3D models described in code (`tools/buildings.c`, `tools/units.c`). To change one, edit its
 model and run `python3 tools/bake.py`, which rewrites `art/` and `src/atlas.js`. It needs gcc, numpy, scipy and Pillow,
 and takes a few minutes. Players need none of this.
+
+## Villagers
+
+New villagers take the job that needs them most. Jobs shows how many work on food, wood, stone and gold, with + and - to
+move them, or shares them out for you. Villagers in danger run for cover and return when it is safe. The hint at the top
+left follows what is happening; tap it to be taken there. Tap the day counter to see the next raid, or to call it early
+for gold.
 
 ## Soldiers
 

@@ -137,3 +137,11 @@ assert.deepEqual(JSON.parse(JSON.stringify(b.s)), JSON.parse(JSON.stringify(a.s)
   for (const c of CHALLENGES) judge(rec, { ...win, chal: c.id, quelled: 2 }); assert(LOOKS.find(l => l.id === 'gold').got(rec)); assert(!LOOKS.find(l => l.id === 'night').got(rec)); assert.equal(daySeed('2026-12-24'), daySeed('2026-12-24')); assert.notEqual(daySeed('2026-12-24'), daySeed('2026-12-25'));
   const slow = tidy(null); judge(slow, { ...win, chal: 'swift', t: 5000 }); assert(!slow.chal.swift, 'too slow does not count'); console.log('Records: ok');
 }
+{ // Jobs: villagers find work alone, + and - move people, and nobody is lost or doubled
+  const g = new Game(3); g.s.auto = true; g.idle.forEach(u => g.pickJob(u)); assert.equal(g.idle.length, 0); g.s.res.food = 400; g.train(g.castle, 'villager'); for (let i = 0; i < 400; i++) g.step(.05); assert.equal(g.idle.length, 0, 'a new villager should start working'); const all = () => Object.values(g.jobs).reduce((a, b) => a + b, 0);
+  const n = g.jobs.stone; assert.equal(g.shift('stone', 1), ''); assert.equal(g.jobs.stone, n + 1); assert.equal(all(), 5); g.shift('stone', -1); assert.equal(g.jobs.stone, n); assert.equal(g.idle.length, 1);
+  // calling a raid early pays gold and really brings it
+  const gold = g.s.res.gold, t = g.s.t, pay = g.callRaid(); assert(pay > 0 && g.s.res.gold === gold + pay && g.s.t > t); for (let i = 0; i < 30; i++) g.step(.05); assert(g.foes.length, 'the raid should come'); assert.equal(g.callRaid(), 0, 'only once');
+  // villagers run from danger, and come back out
+  const u = g.s.units.find(u => u.k === 'villager'), f = g.addUnit('raider', u.x + 1, u.y); for (let i = 0; i < 60; i++) g.step(.05); assert(g.s.units.some(u => u.scared), 'someone should run'); g.foes.forEach(f => { f.hp = 0; }); for (let i = 0; i < 400; i++) g.step(.05); assert(!g.s.units.some(u => u.do === 'hide'), 'and return'); console.log('Jobs and early raids: ok');
+}
