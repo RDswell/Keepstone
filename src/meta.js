@@ -25,7 +25,7 @@ export const STYLES = [
   { id: 'gold', name: 'Golden', roof: [226, 166, 40], flag: '#b3262c', stone: [1.08, 1.05, 1.0], how: 'Complete every challenge', got: r => cleared(r) === CHALLENGES.length },
 ];
 
-export const blank = () => ({ v: 1, best: [0, 0, 0], wins: [0, 0, 0], endless: [0, 0, 0], chal: {}, daily: {}, games: 0 });
+export const blank = () => ({ v: 1, best: [0, 0, 0], wins: [0, 0, 0], endless: [0, 0, 0], chal: {}, daily: {}, games: 0, duels: [0, 0] });
 export function tidy(r) { const b = blank(); if (!r || typeof r !== 'object' || r.v !== 1) return b; for (const k in b) if (r[k] == null) r[k] = b[k]; return r; }
 export const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 export const passed = (c, s) => (!c.limit || s.t <= c.limit) && (!c.need || c.need(s));

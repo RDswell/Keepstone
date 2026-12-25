@@ -31,14 +31,17 @@ Each milestone ends in a playable build. A milestone is finished when its "done 
 | 0.6 (done) | A new look | Every building, plant and character modelled in 3D and rendered to sprites; flowing water, day and night light, smoke, flags, clouds | The game looks good enough to show a friend |
 | 0.7 (done) | Reasons to return | Six challenges, a daily map, best times, an endless mode, six castle styles to earn | A second game starts within a minute of the first |
 | 0.8 (done) | First-time players | Villagers find their own work, a Jobs panel, hints that react and can be tapped, calling a raid early, villagers who run from danger | Someone who only follows the hints wins on Easy |
-| Later | Multiplayer | Two players, sharing the same rules code | Only if single player holds up |
+| 0.9 (done) | Versus | Two castles on one mirrored map, joined by room code or link; battering rams; reconnecting and rematches | Two phones finish a match |
 
 After each milestone: play it, write down the three most boring or confusing moments, and fix those before starting the next.
 
 ## How it is built
 
-- Plain JavaScript modules and one canvas. No build step, no dependencies.
+- Plain JavaScript modules and one canvas. No build step.
 - `src/sim.js` is the whole rulebook and never touches the page, so it runs in Node.
+- `src/versus.js` runs a match: each player is a full copy of the rules sharing one map. One phone runs it; the other sends orders and is told only what it may see.
+- `src/net.js` links the phones. `lib/` holds PeerJS, the one outside library, loaded only for versus.
+- `test/duel.mjs` has scripted players fight each other, and checks the guest's copy and every kind of bad order.
 - `src/meta.js` holds challenges, records and castle styles, and also runs in Node.
 - `src/draw.js` paints a state from the picture sheets in `art/`. It turns costly effects off by itself on slow devices.
 - `tools/` holds the 3D models and the small renderer that makes those sheets. Playing the game does not need it.

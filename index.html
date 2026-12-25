@@ -72,7 +72,7 @@ svg.i{width:20px;height:20px;flex:none}
 #title .in{width:100%;max-width:420px;display:grid;gap:10px}#title button{min-height:54px;font-size:19px}
 </style>
 <div id="title"><div><h1 id="tHead">Keepstone</h1><p id="tText">Gather by day. Hold the wall by night. Turn a camp fire into a castle.</p></div>
-<div class="in"><ul id="news" hidden></ul><button class="go" id="tKeep" hidden>Keep playing</button><div id="lvl" role="group" aria-label="Difficulty"></div><div id="mode" role="group" aria-label="Kind of game"></div><p id="lvlInfo"></p><div id="codeRow"><label for="code">Map code</label><input id="code" maxlength="9" placeholder="Random map" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="go" id="tGo">New game</button><button id="tAgain" hidden>Same map again</button><button id="tOld" hidden>Continue</button><div id="more"><button data-s="chal">Challenges</button><button data-s="rec">Records</button><button data-s="style">Styles</button></div><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
+<div class="in"><ul id="news" hidden></ul><button class="go" id="tKeep" hidden>Keep playing</button><div id="lvl" role="group" aria-label="Difficulty"></div><div id="mode" role="group" aria-label="Kind of game"></div><p id="lvlInfo"></p><div id="codeRow"><label for="code">Map code</label><input id="code" maxlength="9" placeholder="Random map" autocomplete="off" autocapitalize="characters" spellcheck="false"></div><button class="go" id="tGo">New game</button><button id="tAgain" hidden>Same map again</button><button id="tOld" hidden>Continue</button><button id="tDuel">Play a friend</button><div id="more"><button data-s="chal">Challenges</button><button data-s="rec">Records</button><button data-s="style">Styles</button></div><p id="tHelp">Drag to look around, pinch to zoom, tap to choose and command.</p></div></div>
 
 <style>
 #mode,#more{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}#more{grid-template-columns:repeat(3,1fr)}#title #mode button,#title #more button{min-height:46px;font-size:17px;padding:6px 4px}#mode button[aria-pressed=true]{background:#fff;color:var(--p)}
@@ -83,8 +83,12 @@ svg.i{width:20px;height:20px;flex:none}
 #sheet p{margin:0 0 12px;color:var(--dim)}#sheet .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;text-align:start;margin-bottom:8px;padding:12px 14px;font-weight:500}
 #sheet .item b{font-size:18px}#sheet .item span{color:var(--dim)}#sheet .item em{grid-row:1/3;grid-column:2;font-style:normal;font-weight:800;color:var(--go);text-align:end}#sheet .item.main{background:var(--go);color:#2a2100}#sheet .item.main span,#sheet .item.main em{color:#4c3d00}
 #sheet table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}#sheet td,#sheet th{padding:10px 6px;text-align:end;border-bottom:1px solid var(--p2)}#sheet td:first-child,#sheet th:first-child{text-align:start}#sheet th{color:var(--dim);font-weight:500}
+#hold{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:16px;background:#1b2742d9;text-align:center;padding:24px}#hold p{margin:0;font-size:20px;font-weight:700;max-width:26ch}
+.versus #pause,.versus #speed{display:none}#title.duel #tKeep{display:none}
+.roomcode{font-size:54px;font-weight:800;letter-spacing:.12em;text-align:center;background:#17233d;border-radius:14px;padding:14px 0 14px .12em;margin-bottom:14px;user-select:text;-webkit-user-select:text}.problem{color:#fff!important;background:var(--red);border-radius:10px;padding:10px 14px}
+#room{flex:1;font:inherit;font-size:20px;color:#fff;background:#17233d;border:0;border-radius:10px;min-height:50px;padding:0 14px;text-transform:uppercase;user-select:text;-webkit-user-select:text;touch-action:manipulation}
 .styles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.styles button{display:grid;justify-items:center;gap:2px;padding:10px 8px;line-height:1.2}.styles button[aria-pressed=true]{outline:3px solid var(--go)}.styles canvas{width:120px;height:140px}.styles small{font-size:14px;font-weight:500;color:var(--dim)}.styles .lock canvas{filter:brightness(.62) saturate(.8)}
 </style>
-<div id="sheet" hidden></div>
+<div id="sheet" hidden></div><div id="hold" role="status" hidden><p></p><button id="holdQuit">Leave the match</button></div>
 <script type="module" src="src/main.js"></script>
 </body></html>

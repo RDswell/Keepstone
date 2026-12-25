@@ -13,8 +13,9 @@ export const BUILD = {
 };
 export const UNIT = {
   villager: { name: 'Villager', hp: 35, speed: 2.5, dmg: 3, range: 1.1, rate: 1, cost: { food: 40 }, time: 7 },
-  spearman: { name: 'Spearman', hp: 85, speed: 2.5, dmg: 9, range: 1.2, rate: .9, cost: { food: 45, wood: 25 }, time: 9 },
-  archer: { name: 'Archer', hp: 45, speed: 2.6, dmg: 7, range: 5.2, rate: 1.1, cost: { food: 40, wood: 30, gold: 8 }, time: 10 },
+  spearman: { name: 'Spearman', hp: 85, speed: 2.5, dmg: 9, range: 1.2, rate: .9, wreck: 5, cost: { food: 45, wood: 25 }, time: 9 },
+  archer: { name: 'Archer', hp: 45, speed: 2.6, dmg: 7, range: 5.2, rate: 1.1, wreck: 2, cost: { food: 40, wood: 30, gold: 8 }, time: 10 },
+  engine: { name: 'Battering ram', many: 'battering rams', hp: 260, speed: 1.2, dmg: 0, wreck: 70, range: 1.3, rate: 2.2, armor: .2, cost: { wood: 110, gold: 25 }, time: 16, info: 'Breaks buildings. Arrows barely scratch it, spearmen do' }, // only in versus
   // wreck: damage to buildings, armor: how much of an arrow's damage gets through
   raider: { name: 'Raider', many: 'raiders', hp: 48, speed: 1.9, dmg: 6, range: 1.1, rate: 1, foe: true, info: 'Goes for the nearest building, or anyone in the way' },
   bowman: { name: 'Bowman', many: 'bowmen', hp: 34, speed: 1.9, dmg: 5, range: 4.8, rate: 1.3, foe: true, info: 'Shoots from a distance, but falls quickly up close' },
@@ -54,17 +55,17 @@ export const TECH = {
 export const LOT = 25, PRICE = { food: 10, wood: 10, stone: 14 };
 export const CARRY = 10;
 export const SHELTER = { castle: 20, house: 5, tower: 4 };
-const NODE = { tree: ['wood', 45], rock: ['stone', 170], ore: ['gold', 130], berry: ['food', 110] };
+export const NODE = { tree: ['wood', 45], rock: ['stone', 170], ore: ['gold', 130], berry: ['food', 110] };
 const ROOM = [6, 11, 16, 16];
 
-const id = (x, y) => y * W + x;
-const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
-const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+export const id = (x, y) => y * W + x;
+export const inMap = (x, y) => x >= 0 && y >= 0 && x < W && y < H;
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 export const size = b => BUILD[b.k].s;
 export const mid = b => ({ x: b.x + size(b) / 2, y: b.y + size(b) / 2 });
 // Distance from a point to the edge of a square footprint
-const gap = (u, r) => Math.hypot(Math.max(r.x - u.x, 0, u.x - r.x - r.s), Math.max(r.y - u.y, 0, u.y - r.y - r.s));
-const rect = b => ({ x: b.x, y: b.y, s: size(b) });
+export const gap = (u, r) => Math.hypot(Math.max(r.x - u.x, 0, u.x - r.x - r.s), Math.max(r.y - u.y, 0, u.y - r.y - r.s));
+export const rect = b => ({ x: b.x, y: b.y, s: size(b) });
 
 export class Game {
   constructor(seed, saved, lvl = 1, mode = {}) { // mode: { endless, rules, chal, daily }
@@ -153,11 +154,12 @@ export class Game {
     for (const o of s.sites) {
       if (!o.found && this.vis[id(o.x + 1, o.y + 1)]) { o.found = true; this.say('found', { k: o.k, x: o.x + 1, y: o.y + 1 }); }
       if (o.done) continue; const c = { x: o.x + 1, y: o.y + 1 };
-      if (o.k === 'camp' ? !s.units.some(u => u.home === o.id) : this.nearPerson(c, 1.9)) this.claim(o);
+      if (o.k === 'camp' ? this.beaten(o) : this.nearPerson(c, 1.9)) this.claim(o);
     }
   }
   sees(x, y) { x = Math.floor(x); y = Math.floor(y); return inMap(x, y) && !!this.vis[id(x, y)]; }
   known(k) { return !this.s.fog || !!this.s.fog[k]; }
+  beaten(o) { return !this.guards(o).length; }
   guards(o) { return this.s.units.filter(u => u.home === o.id); }
   claim(o) {
     const r = this.s.res, at = { x: o.x + 1, y: o.y + 1 }; o.done = true; let n = 0;
@@ -189,8 +191,9 @@ export class Game {
   can(cost) { return Object.entries(cost).every(([k, n]) => this.s.res[k] >= n); }
   pay(cost, f = 1) { for (const k in cost) this.s.res[k] -= Math.round(cost[k] * f); }
 
+  newId() { return this.s.nid++; }
   addUnit(k, x, y) {
-    const u = { id: this.s.nid++, k, x, y, hp: UNIT[k].hp, do: 'idle', path: [], cd: 0, n: 0, dir: 1, px: x, py: y };
+    const u = { id: this.newId(), k, x, y, hp: UNIT[k].hp, do: 'idle', path: [], cd: 0, n: 0, dir: 1, px: x, py: y };
     if (UNIT[k].foe) u.hp = u.max = Math.round(u.hp * this.level.hp); else if (k === 'spearman') u.hp = u.max = Math.round(u.hp * this.boost('steel'));
     this.s.units.push(u); this.byId?.set(u.id, u); return u;
   }
@@ -228,6 +231,13 @@ export class Game {
     let c = 4 + o.hp / 32; if (o.k !== 'wall') return c + 4;
     for (const t of this.s.blds) if (t.k === 'tower' && t.done >= 1 && Math.hypot(t.x - o.x, t.y - o.y) < 6) c += 4; return c;
   }
+  bars(b) { return true; } // must a raider break this to get through?
+  hostile(u) { return !!UNIT[u.k]?.foe; }
+  get everyone() { return this.s.units; } // units and buildings on the map, whoever they belong to
+  get town() { return this.s.blds; }
+  stageOf() { return this.s.stage; }
+  mine(o) { return true; }
+  setPost(b, x, y) { b.post = { x, y }; }
   strike(f, dmg, arrow) { f.hp -= dmg * (arrow ? UNIT[f.k].armor ?? 1 : 1); }
   // A* to within `reach` of a square. Raiders may plan through buildings at a price; they then have to break them.
   route(u, r, foe = false) {
@@ -250,7 +260,7 @@ export class Game {
         const bn = this.blocked(n, foe);
         if (bn && !(this.occ[k] && this.occ[n] === this.occ[k])) continue; // walking out of a new building is fine
         if (dx && dy && !bn && (this.blocked(id(x + dx, y), foe) || this.blocked(id(x, y + dy), foe))) continue;
-        const o = foe && this.occ[n] ? this.byId.get(this.occ[n]) : null;
+        const b = foe && this.occ[n] ? this.byId.get(this.occ[n]) : null, o = b && this.bars(b) ? b : null;
         if (o && dx && dy) continue;
         const c = g[k] + (dx && dy ? 1.41 : 1) + (o ? this.breach(o) : 0) + (this.s.ford[n] ? 1 : 0);
         if (c < g[n]) { g[n] = c; from[n] = k; push([c + h(x + dx, y + dy), n]); }
@@ -393,7 +403,7 @@ export class Game {
   place(k, x, y, us) {
     const d = BUILD[k]; if (this.banned(k) || !this.can(d.cost) || !this.fits(k, x, y)) return null;
     this.pay(d.cost);
-    const b = { id: this.s.nid++, k, x, y, hp: this.maxHp(k) * .1, max: this.maxHp(k), done: 0, cd: 0 }; if (k === 'barracks') { b.q = []; b.qt = 0; }
+    const b = { id: this.newId(), k, x, y, hp: this.maxHp(k) * .1, max: this.maxHp(k), done: 0, cd: 0 }; if (k === 'barracks') { b.q = []; b.qt = 0; }
     this.s.blds.push(b); this.index();
     let team = (us || []).filter(u => u.k === 'villager');
     if (!team.length) { // nobody chosen: call the nearest idle hand, or borrow one

@@ -17,20 +17,21 @@ export async function loadArt(progress) {
     pic[k] = globalThis.createImageBitmap ? await createImageBitmap(im) : im; progress?.(++n / SHEETS.length);
   }));
 }
+let rival = false; // while true, buildings and people are painted in the other player's colours
+const sheetPic = k => rival && pic['rival-' + k] || pic[k];
 // Draws a sheet entry with its tile corner at x, y (in tiles)
 function put(g, sheet, name, x, y, a = 1, s = 1) {
   const e = ATLAS[sheet][name]; if (!e) return; const k = T / e[6] * s; if (a !== 1) g.globalAlpha = a;
-  g.drawImage(pic[sheet], e[0], e[1], e[2], e[3], (x + e[4] * s) * T, (y + e[5] * s) * T, e[2] * k, e[3] * k); if (a !== 1) g.globalAlpha = 1;
+  g.drawImage(sheetPic(sheet), e[0], e[1], e[2], e[3], (x + e[4] * s) * T, (y + e[5] * s) * T, e[2] * k, e[3] * k); if (a !== 1) g.globalAlpha = 1;
 }
 // Only the lowest part of a building, for one that is going up or coming down
 function putPart(g, name, x, y, f, s) {
   const e = ATLAS.buildings[name], foot = (s - e[5]) * e[6], show = Math.min(e[3], e[3] - foot + foot * f), k = T / e[6]; if (show < 1) return;
-  g.drawImage(pic.buildings, e[0], e[1] + e[3] - show, e[2], show, (x + e[4]) * T, (y + e[5]) * T + (e[3] - show) * k, e[2] * k, show * k);
+  g.drawImage(sheetPic('buildings'), e[0], e[1] + e[3] - show, e[2], show, (x + e[4]) * T, (y + e[5]) * T + (e[3] - show) * k, e[2] * k, show * k);
 }
 // Castle styles: repaints the blue roofs, red cloth and, for some, the stone of everything the crown builds
 let rawBuildings = null, flagColor = null;
-export function setStyle(st) {
-  rawBuildings ??= pic.buildings; flagColor = st.flag; if (!st.roof && !st.stone) { pic.buildings = rawBuildings; return; }
+function paint(st) {
   const c = canvas(rawBuildings.width, rawBuildings.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(rawBuildings, 0, 0); const fl = [1, 3, 5].map(i => parseInt(st.flag.slice(i, i + 2), 16));
   for (const n in ATLAS.buildings) {
     if (!/^(castle|tower|barracks|store|wall)/.test(n)) continue; const [x, y, w, h] = ATLAS.buildings[n], im = g.getImageData(x, y, w, h), d = im.data;
@@ -40,9 +41,17 @@ export function setStyle(st) {
     }
     g.putImageData(im, x, y);
   }
-  pic.buildings = c;
+  return c;
 }
-const picture = (b, stage) => b.k === 'castle' ? 'castle' + stage : b.k === 'house' ? 'house' + (b.id || 0) % 2 : b.k;
+export function setStyle(st) { rawBuildings ??= pic.buildings; flagColor = st.flag; pic.buildings = st.roof || st.stone || st.cloth ? paint(st) : rawBuildings; }
+let rivalFlag = null;
+export function setRival(st) { // the other player's castle, and soldiers in red instead of blue and green
+  rawBuildings ??= pic.buildings; rivalFlag = st.flag; pic['rival-buildings'] = paint(st); if (pic['rival-units']) return;
+  const c = canvas(pic.units.width, pic.units.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(pic.units, 0, 0);
+  for (const n in ATLAS.units) { if (!/^u_(spearman|archer)/.test(n)) continue; const [x, y, w, h] = ATLAS.units[n], im = g.getImageData(x, y, w, h), d = im.data; for (let i = 0; i < d.length; i += 4) { const cool = clamp((Math.max(d[i + 1], d[i + 2]) - d[i] * 1.25) / 26, 0, 1); if (!d[i + 3] || !cool) continue; const l = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; d[i] = mix(d[i], l * 1.95, cool); d[i + 1] = mix(d[i + 1], l * .42, cool); d[i + 2] = mix(d[i + 2], l * .4, cool); } g.putImageData(im, x, y); }
+  pic['rival-units'] = c;
+}
+const picture = (b, stage) => b.k === 'castle' ? 'castle' + stage : b.k === 'house' ? 'house' + Math.abs(b.id || 0) % 2 : b.k;
 // Fits a building into a small canvas, for the build menu
 export function icon(cv, k, stage = 0) {
   const g = cv.getContext('2d'), n = k === 'wall' ? 'wall3' : picture({ k }, stage), e = ATLAS.buildings[n], s = Math.min((cv.width - 6) / e[2], (cv.height - 6) / e[3], 1.1); g.imageSmoothingQuality = 'high'; g.clearRect(0, 0, cv.width, cv.height);
@@ -75,14 +84,14 @@ const SMOKE = { castle1: [.875, -.42], house0: [.63, -.6], house1: [1.45, -.7], 
 let land = null;
 const LANDC = [[[122, 158, 70], [150, 180, 84], [100, 138, 62]], [[116, 158, 76], [144, 178, 92], [94, 136, 68]], [[94, 132, 62], [118, 150, 70], [74, 112, 58]], [[150, 152, 82], [172, 166, 100], [128, 134, 76]]];
 function prepare(s) {
-  const key = s.seed + ':' + Object.keys(s.water).length + ':' + s.fogless; if (land?.key === key) return;
+  const key = s.seed + ':' + Object.keys(s.water).length + ':' + !!s.versus; if (land?.key === key) return;
   const lat = new Float32Array(4096); for (let i = 0; i < 4096; i++) lat[i] = rnd(i * 1.37 + s.seed % 977);
   const vn = (x, y) => { const a = Math.floor(x), b = Math.floor(y), u = x - a, v = y - b, p = u * u * (3 - 2 * u), q = v * v * (3 - 2 * v), h = (i, j) => lat[((b + j) & 63) * 64 + ((a + i) & 63)]; return mix(mix(h(0, 0), h(1, 0), p), mix(h(0, 1), h(1, 1), p), q); };
   const fbm = (x, y) => vn(x, y) * .55 + vn(x * 2.1 + 9, y * 2.1) * .28 + vn(x * 4.3, y * 4.3 + 5) * .17;
   // colour of the meadow, with a worn clearing where the camp stands
   const R = 12, base = canvas(W * R, H * R), bg = base.getContext('2d'), bd = bg.createImageData(W * R, H * R), P = LANDC[s.land || 0], dirt = [176, 146, 98];
   for (let y = 0, i = 0; y < H * R; y++) for (let x = 0; x < W * R; x++, i += 4) {
-    const u = x / R, v = y / R, n = fbm(u * .22, v * .22), m = fbm(u * .7 + 20, v * .7), a = clamp((n - .36) * 3.2, 0, 1), b = clamp((m - .5) * 3, 0, 1), d = Math.hypot(u - W / 2, (v - H / 2 - .4) * 1.08), k = clamp((4.9 - d + (m - .5) * 5) / 1.7, 0, 1) * .62, sh = .94 + .12 * vn(u * 3, v * 3);
+    const u = x / R, v = y / R, n = fbm(u * .22, v * .22), m = fbm(u * .7 + 20, v * .7), a = clamp((n - .36) * 3.2, 0, 1), b = clamp((m - .5) * 3, 0, 1), d = s.versus ? Math.min(Math.hypot(u - 11, (v - 39.4) * 1.08), Math.hypot(u - 41, (v - 13.4) * 1.08)) : Math.hypot(u - W / 2, (v - H / 2 - .4) * 1.08), k = clamp((4.9 - d + (m - .5) * 5) / 1.7, 0, 1) * .62, sh = .94 + .12 * vn(u * 3, v * 3);
     for (let c = 0; c < 3; c++) bd.data[i + c] = mix(mix(mix(P[2][c], P[0][c], a), P[1][c], b), dirt[c], k) * sh; bd.data[i + 3] = 255;
   }
   bg.putImageData(bd, 0, 0);
@@ -119,10 +128,10 @@ let lamp, lampPic;
 function lampAt(g, x, y, r, a) { g.globalAlpha = a; g.drawImage(lampPic, x - r, y - r, r * 2, r * 2); }
 
 // ---- people
-const face = new Map(), KIND = { berry: 'berry', farm: 'farm', tree: 'tree', rock: 'rock', ore: 'ore' }, SCALE = { brute: 1.72, warlord: 2.2 }, MAN = 1.3, LOAD = { wood: 0, food: 1, stone: 2, gold: 3 };
+const face = new Map(), KIND = { berry: 'berry', farm: 'farm', tree: 'tree', rock: 'rock', ore: 'ore' }, SCALE = { engine: 1, brute: 1.72, warlord: 2.2 }, MAN = 1.3, LOAD = { wood: 0, food: 1, stone: 2, gold: 3 };
 function person(g, u, t, fall = 0) {
   const x = u.x, y = u.y, z = SCALE[u.k] || MAN, id = u.id || 0, moving = u.path.length > 0 && !u.busy;
-  if (u.k === 'ram') {
+  if (u.k === 'ram' || u.k === 'engine') {
     const dir = u.dir, f = u.busy ? 4 + [0, 0, 1, 2][Math.floor(t * 4) % 4] : moving ? Math.floor(t * 6) % 4 : 0; g.save(); g.translate(x * T, y * T); g.scale(dir, 1 - fall * .5); g.globalAlpha *= .8; oval(g, 'rgba(14,20,32,.5)', 2, 0, 34, 9); g.globalAlpha /= .8; g.translate(-1.02 * T, -.62 * T); put(g, 'units', 'u_ram_' + f, 0, 0); g.restore(); return;
   }
   let w = face.get(id); if (!w) { face.set(id, w = { back: false, dir: u.dir }); if (face.size > 900) face.clear(); }
@@ -173,30 +182,32 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     if (ui.site === o.id) frame(g, o.x, o.y, 2);
   }
   for (const k in s.nodes) { const x = k % W, y = Math.floor(k / W); if (seen(x, y) && game.known(k)) list.push([y + .82, 0, s.nodes[k], x, y, +k]); }
-  for (const b of s.blds) if (seen(b.x + size(b) / 2, b.y + size(b) / 2, size(b) / 2 + 2)) list.push([b.k === 'farm' ? b.y : b.y + size(b) - .12, 1, b]);
-  for (const u of s.units) if (!u.in && seen(u.x, u.y) && (!UNIT[u.k].foe || game.sees(u.x, u.y))) list.push([u.y, 2, u]);
+  for (const b of game.town) if (seen(b.x + size(b) / 2, b.y + size(b) / 2, size(b) / 2 + 2)) list.push([b.k === 'farm' ? b.y : b.y + size(b) - .12, 1, b]);
+  for (const u of game.everyone) if (!u.in && seen(u.x, u.y) && (!game.hostile(u) || game.sees(u.x, u.y))) list.push([u.y, 2, u]);
   list.sort((a, b) => a[0] - b[0]);
   const nodePic = (o, k) => o.k === 'tree' ? 'tree' + (o.v < 2 ? (o.v === 0 ? k % 2 : 2 + k % 2) : rnd(k) < (s.land === 2 ? .35 : .6) ? 4 : k % 7 ? 2 : 5) : o.k + (k % 2), nx = (o, x, k) => x + (o.k === 'tree' ? (rnd(k) - .5) * .34 : (rnd(k) - .5) * .16), ny = (y, k) => y + .32 + (rnd(k + 9) - .5) * .16;
-  const walls = o => { const a = (dx, dy) => { const q = game.occ[(o.y + dy) * W + o.x + dx]; return q && ['wall', 'tower'].includes(game.byId.get(q)?.k) ? 1 : 0; }; return 'wall' + (a(-1, 0) + 2 * a(1, 0) + 4 * a(0, -1) + 8 * a(0, 1)); }, picOf = o => o.k === 'wall' ? walls(o) : picture(o, s.stage);
+  const walls = o => { const a = (dx, dy) => { const q = game.occ[(o.y + dy) * W + o.x + dx]; return q && ['wall', 'tower'].includes(game.byId.get(q)?.k) ? 1 : 0; }; return 'wall' + (a(-1, 0) + 2 * a(1, 0) + 4 * a(0, -1) + 8 * a(0, 1)); }, picOf = o => o.k === 'wall' ? walls(o) : picture(o, o.k === 'castle' ? game.stageOf(o) : 0);
   const aimed = new Set(); for (const i of ui.sel) { const u = game.byId.get(i); if (u?.do === 'attack') aimed.add(u.at); }
   for (const [, kind, o, x, y, k] of list) { // shadows and rings lie flat, under everything
     if (kind === 0) { put(g, 'shadows', nodePic(o, k), nx(o, x, k), ny(y, k)); if (ui.node == k) ringAt(g, '#fff', (x + .5) * T, (y + .72) * T, 18, 2.4); }
     else if (kind === 1) { if (o.done >= 1) put(g, 'shadows', picOf(o), o.x, o.y); else { put(g, 'shadows', 'scaffold' + size(o), o.x, o.y, .7); } if (ui.bld === o.id) frame(g, o.x, o.y, size(o)); }
-    else { const r = 9.5 * (SCALE[o.k] || (o.k === 'ram' ? 3.2 : MAN)); if (aimed.has(o.id)) { const q = (t * 1.5) % 1; g.globalAlpha = 1 - q; ringAt(g, '#fff', o.x * T, o.y * T, r + 9 * q, 2.6); g.globalAlpha = 1; } if (UNIT[o.k].foe) { oval(g, 'rgba(255,60,40,.2)', o.x * T, o.y * T, r, r * .55); ringAt(g, 'rgba(255,74,53,.9)', o.x * T, o.y * T, r, 1.6); } if (ui.sel.has(o.id)) { oval(g, 'rgba(255,255,255,.22)', o.x * T, o.y * T, 13.5, 7.4); ringAt(g, '#fff', o.x * T, o.y * T, 13.5, 2.4); } }
+    else { const r = 9.5 * (o.k === 'ram' || o.k === 'engine' ? 3.2 : SCALE[o.k] || MAN); if (aimed.has(o.id)) { const q = (t * 1.5) % 1; g.globalAlpha = 1 - q; ringAt(g, '#fff', o.x * T, o.y * T, r + 9 * q, 2.6); g.globalAlpha = 1; } if (game.hostile(o)) { oval(g, 'rgba(255,60,40,.2)', o.x * T, o.y * T, r, r * .55); ringAt(g, 'rgba(255,74,53,.9)', o.x * T, o.y * T, r, 1.6); } if (ui.sel.has(o.id)) { oval(g, 'rgba(255,255,255,.22)', o.x * T, o.y * T, 13.5, 7.4); ringAt(g, '#fff', o.x * T, o.y * T, 13.5, 2.4); } }
   }
   for (const [, kind, o, x, y, k] of list) {
+    rival = !!s.versus && kind > 0 && game.hostile(o) && !UNIT[o.k]?.foe;
     if (kind === 0) {
       const n = nodePic(o, k), px = nx(o, x, k), py = ny(y, k);
       if (o.k === 'tree' && !calm && !thrift) { const by = (py + .35) * T, sway = Math.sin(t * 1.3 + x * .6 + y * .35) * .022 + Math.sin(t * 2.9 + k) * .007; g.save(); g.transform(1, 0, -sway, 1, sway * by, 0); put(g, 'nature', n, px, py); g.restore(); } else put(g, 'nature', n, px, py);
     } else if (kind === 1) building(o);
     else { const hurt = t - (ui.hurt[o.id] ?? -9), kx = hurt < .15 ? (ui.push[o.id] || 0) * .09 : 0; if (s.ford[Math.floor(o.y) * W + Math.floor(o.x)] && o.path.length) { const f = (t * 1.6 + o.id * .3) % 1; g.globalAlpha = .7 * (1 - f); ringAt(g, '#fff', o.x * T, o.y * T, 6 + 9 * f, 1.4); g.globalAlpha = 1; } person(g, kx ? { ...o, x: o.x + kx } : o, t); }
   }
+  rival = false;
   function building(o) {
     const n = size(o), px = o.x * T, py = (o.y + n) * T, name = picOf(o);
     if (o.done < 1) { put(g, 'buildings', 'scaffold' + n, o.x, o.y); putPart(g, name, o.x, o.y, Math.max(.02, o.done), n); tall.push(() => bar(g, px + n * T / 2, py + 4, n * T * .7, o.done, C.gold)); return; }
     const hurt = t - (ui.hurt[o.id] ?? -9), jx = hurt < .2 ? Math.sin(t * 70) * .05 : 0; put(g, 'buildings', name, o.x + jx, o.y);
-    if (o.k === 'castle' && s.up) { put(g, 'buildings', 'scaffold4', o.x, o.y, .92); for (let i = 0; i < 3; i++) { const f = (t * .7 + i / 3) % 1; puff(g, '#d8c8a4', px + (.6 + i * 1.4) * T, py - f * 26, 6 + f * 12, .5 * (1 - f)); } }
-    for (const f of FLAGS[name] || []) flag(g, o.x + f[0], o.y + f[1], t, f[2], f[4] || flagColor || C.flag, f[3]);
+    if (o.k === 'castle' && s.up && !rival) { put(g, 'buildings', 'scaffold4', o.x, o.y, .92); for (let i = 0; i < 3; i++) { const f = (t * .7 + i / 3) % 1; puff(g, '#d8c8a4', px + (.6 + i * 1.4) * T, py - f * 26, 6 + f * 12, .5 * (1 - f)); } }
+    for (const f of FLAGS[name] || []) flag(g, o.x + f[0], o.y + f[1], t, f[2], f[4] || (rival ? rivalFlag : flagColor) || C.flag, f[3]);
     if (name === 'castle0') flame(g, o.x + 1.6, o.y + 2.7, t, 1.2);
     const c = SMOKE[name]; if (c) for (let i = 0; i < 4; i++) { const f = (t * .22 + i / 4 + o.id * .13) % 1; puff(g, '#e9e6e2', (o.x + c[0]) * T + f * f * 22 + Math.sin(t + i * 2) * 1.5, (o.y + c[1]) * T - f * 40, 3.5 + f * 10, .5 * (1 - f) * Math.min(1, f * 6)); }
     if (o.hp < o.max * .5) for (let i = 0; i < n * 2; i++) { const f = (t * .55 + i * .37) % 1; puff(g, '#4a4650', px + (i + .5) * T / 2 + Math.sin(t + i) * 4, py - 24 - f * 52, 6 + f * 14, .6 * (1 - f)); if (i % 2) flame(g, o.x + (i + .5) / 2, o.y + n - .7 - (i % 3) * .3, t + i, .7); }
@@ -210,7 +221,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     if (!lampPic) { lampPic = canvas(128, 128); const q = lampPic.getContext('2d'), f = q.createRadialGradient(64, 64, 0, 64, 64, 64); f.addColorStop(0, 'rgba(255,196,120,1)'); f.addColorStop(.35, 'rgba(255,170,90,.55)'); f.addColorStop(1, 'rgba(255,140,60,0)'); q.fillStyle = f; q.fillRect(0, 0, 128, 128); }
     lamp ??= canvas(8, 8); const lw = Math.ceil(w / 5), lh = Math.ceil(h / 5); if (lamp.width !== lw || lamp.height !== lh) { lamp.width = lw; lamp.height = lh; } const q = lamp.getContext('2d'); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; box(q, 0, 0, lw, lh, `rgb(${L.map(Math.round)})`); q.globalCompositeOperation = 'lighter';
     if (dk > 0) for (const [x, y, r, a, , o] of glows) lampAt(q, lw / 2 + (x - view.x) * T * view.z / 5, lh / 2 + (y - view.y) * T * view.z / 5, r * view.z / 5 * (1 + Math.sin(t * 6 + (o?.id || 3)) * .025), a * dk);
-    if (dk > 0) for (const u of s.units) if (!u.in && !UNIT[u.k].foe && u.k !== 'villager') lampAt(q, lw / 2 + (u.x - view.x) * T * view.z / 5, lh / 2 + (u.y - .3 - view.y) * T * view.z / 5, 46 * view.z / 5, .3 * dk);
+    if (dk > 0) for (const u of s.units) if (!u.in && !game.hostile(u) && u.k !== 'villager') lampAt(q, lw / 2 + (u.x - view.x) * T * view.z / 5, lh / 2 + (u.y - .3 - view.y) * T * view.z / 5, 46 * view.z / 5, .3 * dk);
     flat(); g.globalCompositeOperation = 'multiply'; g.drawImage(lamp, 0, 0, cw, ch); world();
     if (dk > 0) { g.globalCompositeOperation = 'lighter'; for (const [, , , , n, o] of glows) if (n) put(g, 'glow', n, o.x, o.y, dk * .8); for (let i = 0; i < 26; i++) { const bx = x0 + ((rnd(i) * 40 + Math.sin(t * .3 + i) * 1.2) % Math.max(1, x1 - x0)), by = y0 + ((rnd(i + 50) * 40 + Math.cos(t * .37 + i * 2) * .9) % Math.max(1, y1 - y0)), a = Math.max(0, Math.sin(t * 1.4 + i * 1.7)) * dk; if (game.sees(bx, by)) { oval(g, `rgba(190,255,110,${a * .25})`, bx * T, by * T, 4, 4); oval(g, `rgba(230,255,170,${a})`, bx * T, by * T, 1.1, 1.1); } } }
     g.globalCompositeOperation = 'source-over';
@@ -226,7 +237,7 @@ export function draw(ctx, w, h, dpr, game, view, ui, t) {
     if (!thrift) mistTop(g, game, view, w, h, cw, ch, t, flat); world();
   }
   for (const f of tall) f();
-  for (const [, kind, o] of list) if (kind === 2) { const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - ({ brute: 53, warlord: 70, ram: 53 }[o.k] || 39), o.k === 'warlord' ? 38 : 20, o.hp / m, UNIT[o.k].foe ? '#ff5d47' : null); if (o.sq) label(g, o.sq, o.x * T + 14, o.y * T + 5, 13, C.gold, 3); }
+  for (const [, kind, o] of list) if (kind === 2) { const m = o.max || UNIT[o.k].hp; if (o.hp < m) bar(g, o.x * T, o.y * T - ({ brute: 53, warlord: 70, ram: 53, engine: 53 }[o.k] || 39), o.k === 'warlord' ? 38 : 20, o.hp / m, game.hostile(o) ? '#ff5d47' : null); if (o.sq) label(g, o.sq, o.x * T + 14, o.y * T + 5, 13, C.gold, 3); }
   for (const e of ui.fx) { // short-lived effects
     const f = (t - e.t) / e.d; if (f < 0 || f > 1) continue;
     if (e.type === 'arrow') { const x = e.x + (e.tx - e.x) * f, y = e.y + (e.ty - e.y) * f - Math.sin(f * 3.14) * .5, a = Math.atan2(e.ty - e.y - Math.cos(f * 3.14) * 1.5, e.tx - e.x); g.save(); g.translate(x * T, y * T); g.rotate(a); const q = g.createLinearGradient(-20, 0, 6, 0); q.addColorStop(0, 'rgba(255,255,255,0)'); q.addColorStop(1, 'rgba(255,255,255,.5)'); box(g, -20, -.6, 26, 1.2, q); box(g, -6, -.7, 13, 1.4, '#8a5c36'); box(g, -8, -1.8, 4, 3.6, '#f6ead0'); g.fillStyle = '#e4e9f2'; g.beginPath(); g.moveTo(6, -2.2); g.lineTo(11, 0); g.lineTo(6, 2.2); g.fill(); g.restore(); }
@@ -265,8 +276,8 @@ export function minimap(g, n, game, view, vw, vh, ping) {
   for (const q in s.nodes) dot(q % W, Math.floor(q / W), 1.15, { tree: '#2f5f3c', rock: '#d3d4da', ore: '#ffd23f', berry: '#d6263f' }[s.nodes[q].k]);
   if (s.fog && mist) { g.imageSmoothingEnabled = true; g.drawImage(mist, 0, 0, n, n); }
   for (const o of s.sites) if (o.found && !o.done) { oval(g, '#fff', (o.x + 1) * k, (o.y + 1) * k, 7, 7); oval(g, o.k === 'camp' ? '#8a1f3a' : '#e0a100', (o.x + 1) * k, (o.y + 1) * k, 5, 5); }
-  for (const b of s.blds) { g.fillStyle = b.k === 'castle' ? '#fff' : '#2c4570'; g.fillRect(b.x * k, b.y * k, size(b) * k, size(b) * k); }
-  for (const u of s.units) if (!UNIT[u.k].foe || game.sees(u.x, u.y)) dot(u.x, u.y, UNIT[u.k].foe ? 2.6 : 1.4, UNIT[u.k].foe ? '#ff2d1a' : '#fff');
+  for (const b of game.town) { const bad = game.hostile(b); g.fillStyle = bad ? (b.k === 'castle' ? '#ff2d1a' : '#8a1f2a') : b.k === 'castle' ? '#fff' : '#2c4570'; g.fillRect(b.x * k, b.y * k, size(b) * k, size(b) * k); }
+  for (const u of game.everyone) { const bad = game.hostile(u); if (!bad || game.sees(u.x, u.y)) dot(u.x, u.y, bad ? 2.6 : 1.4, bad ? '#ff2d1a' : '#fff'); }
   if (ping) { g.strokeStyle = '#ff2d1a'; g.lineWidth = n / 50; g.beginPath(); g.arc(ping.x * k, ping.y * k, n * .04 + n * .1 * ping.f, 0, 7); g.stroke(); }
   const ww = vw / view.z / T, wh = vh / view.z / T; g.strokeStyle = '#fff'; g.lineWidth = n / 80; g.strokeRect((view.x - ww / 2) * k, (view.y - wh / 2) * k, ww * k, wh * k);
 }

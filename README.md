@@ -54,6 +54,18 @@ All pictures are made from 3D models described in code (`tools/buildings.c`, `to
 model and run `python3 tools/bake.py`, which rewrites `art/` and `src/atlas.js`. It needs gcc, numpy, scipy and Pillow,
 and takes a few minutes. Players need none of this.
 
+## Play a friend
+
+Two castles on one map that is the same from both sides. Tap **Play a friend**, create a room, and send the link or the
+five-letter code. This needs the game to be on a web page: on GitHub, open Settings, then Pages, and deploy from `main`.
+
+Build up, train battering rams at the barracks, and bring down the other castle. There are no raids, and you cannot
+build close to the other castle. After 15 minutes walls grow brittle, and at 40 the finer castle wins.
+
+PeerJS, a free public service, introduces the two phones; the match then runs directly between them. Some mobile
+networks block that, so try the same Wi-Fi if it does not connect. The phone that made the room runs the match, so both
+players are trusted: this is for friends, not strangers.
+
 ## Villagers
 
 New villagers take the job that needs them most. Jobs shows how many work on food, wood, stone and gold, with + and - to
@@ -69,6 +81,7 @@ retreat for a few seconds instead. Attack sends the chosen soldiers to the neare
 ## Test
 
     node test/play.mjs
+    node test/duel.mjs
 
 Six scripted players with different strategies finish whole games on every difficulty. The test checks that
 each strategy can win on normal, that towers alone are not enough, that hard is harder, and that saves still load. It also checks that every challenge can be won, and 200 maps for
